@@ -14,6 +14,9 @@ export const FLOOR_KBPS = 300;
 // The playout-delay extension's value for "show it now": a minimum and a maximum delay of 0 (12 bits each, in 10 ms
 // steps). rtc.mjs negotiates it; on every video packet it keeps the browser from buffering pictures.
 export const PLAYOUT_DELAY_URI = 'http://www.webrtc.org/experiments/rtp-hdrext/playout-delay';
+// (A maximum of 50 ms instead, which lets Chrome even out a jittery link, was measured too: on a clean one each
+// picture was painted 27 ms later, tests/e2e/latency.bench.mjs. On a remote screen the pointer keeping up matters
+// more than the odd skipped frame.)
 const PLAYOUT_DELAY_NONE = Buffer.from([0, 0, 0]);
 // abs-send-time: when each video packet left, as 6.18 fixed-point seconds (24 bits). The browser's bandwidth
 // estimator compares these with when the packets arrived; werift's own are wrong (see rtc.mjs, fixSenderClock), and
@@ -147,6 +150,13 @@ export class BitrateController {
   // The queueing delay in ms that the last two round trips agree on (one slow one is jitter, not a queue).
   get queueMs() { return this.queues.length ? Math.min(...this.queues) : 0; }
 
+  // A queue that is building (or staying full), not one draining after a cut: a full buffer takes a second or two to
+  // empty at the link's speed, and cutting again for every reading on the way down took the picture to 640x360.
+  _queueFull() {
+    const [prev, last] = this.queues.length === 2 ? this.queues : [0, this.queues[0] ?? 0];
+    return Math.min(prev, last) > QUEUE_FULL_MS && last >= prev - 10;
+  }
+
   _hinted(t) { return t - this.hintAt < HINT_MS; }
 
   // Packet loss for our video stream: fractionLost is 0..1 over the last stretch of packets, rtt in seconds (or
@@ -157,11 +167,11 @@ export class BitrateController {
     this.loss = this.loss * 0.6 + fractionLost * 0.4;
     if (fractionLost > LOSS_HINT) this.hintAt = t;
     this._trackLink(t);
-    const queued = this.queueMs > QUEUE_FULL_MS;
+    const queued = this._queueFull();
     if (fractionLost > 0.1 || queued) {
       // At most once per round trip (and a bit), so one burst of loss reported several times over isn't cut for
-      // several times over.
-      if (t - this.lastDecrease < 300 + this.rtt * 1000) return;
+      // several times over; for a queue, at most once a second (a round trip is only measured about that often).
+      if (t - this.lastDecrease < (queued && fractionLost <= 0.1 ? 1000 : 300) + this.rtt * 1000) return;
       // Google's congestion control cuts by half the loss rate, or to 85% when packets queue. What really got
       // through (sent, less what was lost) is a better guide still while the screen is busy, and the browser's
       // estimate is believed here, where the link is known to be full. Never below a quarter in one go.
@@ -600,7 +610,16 @@ export class MediaSender {
       if (p.type === RtcpRrPacket.type || p.type === RtcpSrPacket.type) {
         for (const r of p.reports ?? []) {
           if (r.ssrc !== this.video.ssrc) continue;
-          const rtt = rttOf(r) ?? this.video.rtt;
+          // A round trip is measured once per sender report the browser echoes. Until our next one reaches it, every
+          // report it sends repeats the same one, and on a full link (where that next one waits in the queue, or is
+          // dropped) counting each repeat as new evidence cut the bitrate again and again on one stale reading.
+          let rtt;
+          if (r.lsr && r.lsr !== this.lastLsr) {
+            this.lastLsr = r.lsr;
+            rtt = rttOf(r) ?? undefined;
+          } else if (!r.lsr) {
+            rtt = this.video.rtt;
+          }
           const fractionLost = this._lossOver(r);
           if (fractionLost !== null) this.bitrate.onReport({ fractionLost, rtt });
           else this.bitrate.noteRtt(rtt);

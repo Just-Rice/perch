@@ -278,7 +278,7 @@ test('pairing: nothing is sent and no input reaches the app until the code is ri
   const sessionCmd = app.commands.find(c => c.c === 'session' && c.active);
   assert.deepEqual({ viewer: sessionCmd.viewer, route: sessionCmd.route }, { viewer: 'Safari on iPhone', route: 'pair' });
   const cap = app.commands.find(c => c.c === 'capture' && c.on);
-  assert.deepEqual(cap, { ...cap, display: 1, maxEdge: 1920, fps: 30, kbps: 5000, audio: true });
+  assert.deepEqual(cap, { ...cap, display: 1, maxEdge: QUALITY.balanced.maxEdge, fps: 30, kbps: QUALITY.balanced.kbps, audio: true });
 
   // The same link can't pair anything else.
   const again = viewer(t, { authenticator: authenticator() });
@@ -539,6 +539,7 @@ test('a changed SDP on the way makes every proof fail, and nothing is sent', asy
   const { app } = ctx;
   await setBackupPassword(app, 'correct-horse-battery-staple');
   const devicesBefore = (await app.call('state')).devices.length;
+  const capturesBefore = app.commands.filter(c => c.c === 'capture').length;
 
   const cases = [
     ['passkey', 'offer', 'bad-proof'], ['passkey', 'answer', 'bad-proof'],
@@ -572,7 +573,7 @@ test('a changed SDP on the way makes every proof fail, and nothing is sent', asy
   assert.equal(app.inputs.length, 0, 'no input reached the app');
   const dbg = await app.call('debug');
   assert.equal(dbg.captureOn, false, 'capture never started');
-  assert.equal(app.commands.filter(c => c.c === 'capture').length, 2, 'only the pairing in pairedHost() captured');
+  assert.equal(app.commands.filter(c => c.c === 'capture').length, capturesBefore, 'only the pairing in pairedHost() captured');
   assert.equal((await app.call('state')).devices.length, devicesBefore, 'no device was added');
 });
 
@@ -764,8 +765,9 @@ test('quality, display and keyframe requests reach the app; junk during sign-in 
   let since = app.commands.length;
   v.send({ t: 'quality', preset: 'sharp' });
   const sharp = await app.waitForCommand(c => c.c === 'capture' && c.on, { since });
-  assert.deepEqual([sharp.maxEdge, sharp.kbps, sharp.display], [2880, 10000, 1]);
-  assert.deepEqual([sharp.fps, sharp.maxQp], [30, 30], 'Sharp: 30 frames a second, and a cap on how coarse it gets');
+  assert.deepEqual([sharp.maxEdge, sharp.kbps, sharp.display], [QUALITY.sharp.maxEdge, QUALITY.sharp.kbps, 1]);
+  assert.deepEqual([sharp.fps, sharp.maxQp], [60, 30],
+    'Sharp: 60 frames a second while its starting bitrate has room for them, and a cap on how coarse it gets');
 
   since = app.commands.length;
   v.send({ t: 'display', id: 99 });          // no such display: ignored
@@ -1005,10 +1007,12 @@ test('passkeys made before one-tap sign-in (48-byte user handle) still sign in',
 test('the picture is no bigger than the viewer\'s screen, and capture keeps the bitrate the link is carrying', async (t) => {
   const ctx = await pairedHost(t);
   const { app } = ctx;
+  const signIn = app.commands.length;
   const { v, end } = await passkey(t, ctx);
   assert.equal(end.t, 'ready');
-  const first = app.commands.filter(c => c.c === 'capture' && c.on).at(-1);
-  assert.deepEqual([first.maxEdge, first.fps, first.kbps], [1920, 30, 5000]);
+  // This viewer never says how big its screen is, so the picture starts at full size once the Mac stops waiting.
+  const first = await app.waitForCommand(c => c.c === 'capture' && c.on, { since: signIn });
+  assert.deepEqual([first.maxEdge, first.fps, first.kbps], [QUALITY.balanced.maxEdge, 30, QUALITY.balanced.kbps]);
   assert.equal(first.maxQp, undefined, 'only Sharp caps the encoder');
   // A phone held upright shows the Mac's picture about 1170 pixels wide.
   let since = app.commands.length;
@@ -1021,7 +1025,8 @@ test('the picture is no bigger than the viewer\'s screen, and capture keeps the 
   v.send({ t: 'view', edge: 1200 });
   v.send({ t: 'quality', preset: 'fast' });
   const fast = await app.waitForCommand(c => c.c === 'capture' && c.on, { since });
-  assert.deepEqual([fast.maxEdge, fast.fps, fast.kbps], [1280, 60, 8000], '60 frames a second, still phone-sized');
+  assert.deepEqual([fast.maxEdge, fast.fps, fast.kbps], [1280, 60, QUALITY.smooth.kbps],
+    'Smooth\'s old name still works: 60 frames a second, still phone-sized');
   assert.equal(app.commands.slice(since).filter(c => c.c === 'capture').length, 1);
   assert.ok(v.firstReply.caps.includes('fps60') && v.firstReply.caps.includes('view'));
 });
@@ -1206,15 +1211,17 @@ test('H.264 profile: Constrained High when the viewer agrees to it, Baseline oth
   const ctx = await pairedHost(t);
   const { app } = ctx;
   // This test viewer only decodes Constrained Baseline (soft-viewer.mjs), so it gets Baseline.
+  const signIn = app.commands.length;
   let s = await passkey(t, ctx);
   assert.equal(s.end.t, 'ready');
-  assert.equal(app.commands.filter(c => c.c === 'capture' && c.on).at(-1).profile, 'baseline');
+  assert.equal((await app.waitForCommand(c => c.c === 'capture' && c.on, { since: signIn })).profile, 'baseline');
   s.v.send({ t: 'bye' });
   await app.waitFor(async () => !(await app.call('state')).session, { what: 'session over' });
   // One that offers High too gets High.
+  const again = app.commands.length;
   s = await passkey(t, ctx, { label: 'High viewer', high: true });
   assert.equal(s.end.t, 'ready');
-  assert.equal(app.commands.filter(c => c.c === 'capture' && c.on).at(-1).profile, 'high');
+  assert.equal((await app.waitForCommand(c => c.c === 'capture' && c.on, { since: again })).profile, 'high');
   await app.waitFor(() => s.v.media.video > 10, { what: 'video for the High viewer' });
   // A guest whose browser only has Baseline joins: the one shared picture goes back to Baseline.
   const g = (await app.call('guestStart', 30)).link;

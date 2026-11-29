@@ -414,6 +414,10 @@ enum SelfTest {
         check("synthetic pattern: 420v with a readable frame counter",
               CVPixelBufferGetPixelFormatType(pb) == kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange && value == 0x00A5_0F3C,
               String(format: "read 0x%08x", value))
+        var stamp: UInt32 = 0
+        for bit in 0..<32 where y[24 * CVPixelBufferGetBytesPerRowOfPlane(pb, 0) + bit * block + block / 2] > 128 { stamp |= 1 << UInt32(bit) }
+        let now = UInt32(truncatingIfNeeded: Int64(Date().timeIntervalSince1970 * 1000))
+        check("synthetic pattern: when it was made, in wall-clock milliseconds", now &- stamp < 1000, "\(now &- stamp) ms ago")
     }
 
     // MARK: the menu

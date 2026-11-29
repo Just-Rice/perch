@@ -5,6 +5,7 @@
 // that viewer the app's video and sound, and passes that viewer's (already checked) input to the app. All methods
 // may be async; errors are thrown as Error with a plain-language message safe to show the user.
 import { QUALITY, DEFAULT_QUALITY, PAIR_TTL_MS, AUTH_TIMEOUT_MS, APP_ORIGIN } from '../../../site/js/shared/proto.js';
+
 import { newMacName as makeMacName, suggestPassword } from './names.mjs';
 import { normalizeMacName, CUSTOM_MAC_NAME_RE } from '../../../site/js/shared/rendezvous.js';
 import { HostPeer, ensureDtlsIdentity } from './rtc.mjs';
@@ -14,6 +15,9 @@ import { WorkerRelay, WsPeer } from './wsrelay.mjs';
 import { roomUrl, roomAuth, relayBroker } from '../../../site/js/shared/wsrelay.js';
 import { Signaling } from './signaling.mjs';
 import { silentLog } from './log.mjs';
+
+// How long the first picture waits for the viewer to say how big its screen is (see _firstCapture).
+export const FIRST_VIEW_WAIT_MS = 400;
 
 const ACTIVITY_SHOWN = 50;
 const ECHO_KEEP = 500;
@@ -414,7 +418,7 @@ export class Controller {
 
   createSession(hello) {
     const peer = new HostPeer({ iceServers: this.config.iceServers, iceLoopback: this.config.iceLoopback,
-      dtlsKeys: this.store.dtlsKeys, log: this.log.child('rtc') });
+      dtlsKeys: this.store.dtlsKeys, log: this.log.child('rtc'), netem: this.config.netem });
     const session = new Session({
       sid: hello.sid, route: hello.route, label: hello.label, peer, auth: this.auth, store: this.store, hub: this,
       log: this.log.child(`session ${hello.sid.slice(0, 6)}`), now: this.now, authTimeoutMs: this.authTimeoutMs,
@@ -504,7 +508,7 @@ export class Controller {
     session.quality = quality;
     session.display = display.id;
     this.app.command('session', { active: true, viewer: session.label, route: session.route, curtain: !!this.store.settings.curtain });
-    this._sendCapture(session);
+    this._firstCapture(session);
     this._changed();
     return {
       display: { id: display.id, width: display.width, height: display.height },
@@ -518,8 +522,26 @@ export class Controller {
   // Whoever sets the picture's size and bitrate: the owner's own viewer, or else the first guest.
   get leader() { return this.active ?? this.guests.values().next().value ?? null; }
 
+  // A viewer says how big its screen is just after signing in ('view'). Starting the picture before that meant the
+  // first frame was the preset's full size (2560 pixels across, the biggest frame of the session, on a link nobody
+  // knows yet), and a new start at the viewer's size a moment later. So wait for it, but not for long: a viewer that
+  // doesn't send one (an older page) gets the full size after FIRST_VIEW_WAIT_MS.
+  _firstCapture(session) {
+    clearTimeout(this.firstCaptureTimer);
+    this.firstCaptureTimer = null;
+    if (session.viewEdge != null) return this._sendCapture(session);
+    this.firstCaptureTimer = setTimeout(() => {
+      this.firstCaptureTimer = null;
+      if (session === this.leader) this._sendCapture(session);
+    }, FIRST_VIEW_WAIT_MS);
+    this.firstCaptureTimer.unref?.();
+  }
+
   captureChanged(session) {
-    if (session === this.leader) this._sendCapture(session);
+    if (session !== this.leader) return;
+    clearTimeout(this.firstCaptureTimer);
+    this.firstCaptureTimer = null;
+    this._sendCapture(session);
   }
 
   // Any viewer may need a fresh picture to start from (a guest joining, a lost packet).

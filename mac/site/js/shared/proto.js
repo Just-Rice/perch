@@ -39,20 +39,26 @@ export const PAIR_SECRET_BYTES = 32;
 export const PAIR_TTL_MS = 10 * 60 * 1000;
 export const AUTH_TIMEOUT_MS = 120 * 1000;
 
-// Video quality presets: longest edge in pixels, frames per second, starting and ceiling bitrate. `fast` (60 frames
-// a second) needs a computer that lists "fps60" in its offer's caps; older ones ignore it.
-// maxFps: the computer steps up to this when the link has room for the picture at that rate (and back to fps when it
-// hasn't), so a good connection gets a sharp picture at 60 frames a second and a weaker one keeps text readable.
-// holdSize and maxQp make detail come first: the picture keeps its full size whatever the link does (no stepping down
-// the ladder below), and the encoder may not go coarser than quantiser maxQp (51 is H.264's coarsest, a smeared
-// picture; around 30 small text stays crisp). A link too slow for that gets fewer frames a second instead of a blurry
-// or smaller picture.
+// Video quality presets: longest edge in pixels, frames per second, starting and ceiling bitrate. On a good link all
+// three look their best; what tells them apart is what gives way first when the link is tight:
+//   smooth    motion: always 60 frames a second, and the picture gets smaller (and softer) before it gets choppy;
+//   balanced  both: 60 frames a second while the link has room for them, a smaller picture only when it's tight;
+//   sharp     detail: full size and crisp text (the encoder may not go coarser than quantiser maxQp: 51 is H.264's
+//             coarsest, a smeared picture; around 30 small text stays crisp), and fewer frames a second rather than
+//             a blurry or smaller picture.
+// fps is where a preset starts (it starts at maxFps instead when its starting bitrate already has room for that) and
+// maxFps where it may step up to when the link has room. holdSize keeps the picture's size whatever the link does.
+// `fast` is the name Smooth had when it was a separate 60-frames-a-second preset: still understood, so a saved
+// setting or an older viewer asking for it gets Smooth. A computer without "fps60" in its caps ignores 60.
+const SMOOTH = { maxEdge: 1920, fps: 60, maxFps: 60, kbps: 4000, maxKbps: 12000 };
 export const QUALITY = {
-  smooth:   { maxEdge: 1280, fps: 30, maxFps: 60, kbps: 2500, maxKbps: 6000 },
-  balanced: { maxEdge: 1920, fps: 30, maxFps: 60, kbps: 5000, maxKbps: 14000 },
-  sharp:    { maxEdge: 2880, fps: 30, maxFps: 30, kbps: 10000, maxKbps: 30000, holdSize: true, maxQp: 30 },
-  fast:     { maxEdge: 1920, fps: 60, maxFps: 60, kbps: 8000, maxKbps: 20000 },
+  smooth:   SMOOTH,
+  balanced: { maxEdge: 2560, fps: 30, maxFps: 60, kbps: 6000, maxKbps: 20000 },
+  sharp:    { maxEdge: 2880, fps: 30, maxFps: 60, kbps: 10000, maxKbps: 30000, holdSize: true, maxQp: 30 },
+  fast:     SMOOTH,
 };
+// The presets a viewer offers, in order (`fast` is only an old name for smooth).
+export const QUALITY_CHOICES = ['smooth', 'balanced', 'sharp'];
 export const DEFAULT_QUALITY = 'balanced';
 
 // Picture sizes (longest edge) the computer steps between, and roughly how many kbit/s a moving desktop needs at 30

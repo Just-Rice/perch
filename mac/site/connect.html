@@ -200,10 +200,9 @@
     <label class="tb-select">
       <span class="sr-only">Picture quality</span>
       <select id="tbQuality" title="Picture quality">
-        <option value="smooth">Smooth</option>
-        <option value="balanced">Balanced</option>
-        <option value="sharp">Sharp</option>
-        <option value="fast" hidden disabled>Fast (60 fps)</option>
+        <option value="smooth" title="Motion first: always 60 frames a second, a smaller picture when the connection is tight">Smooth</option>
+        <option value="balanced" title="Sharp and fluid while the connection has room, and both give a little when it's tight">Balanced</option>
+        <option value="sharp" title="Detail first: crisp text at full size, fewer frames a second when the connection is tight">Sharp</option>
       </select>
     </label>
     <span class="tb-displays" id="tbDisplayWrap" role="group" aria-label="Which display" hidden>

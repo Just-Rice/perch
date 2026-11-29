@@ -12,6 +12,8 @@ import { arrangement, neighbour, entryPoint, EdgeFlip, EDGE_DWELL_MS } from './d
 import { errorMessage } from '../ui/messages.js';
 import { fillIcons, setIcon } from '../ui/icons.js';
 import { QUALITY } from '../shared/proto.js';
+
+const choiceOf = q => (q === 'fast' ? 'smooth' : q);
 import { pressMessages, SHIFT, META } from './keys.js';
 import {
   GROUPS, CATALOG, DEFAULT_BAR, FUNCTION_KEYS, CUSTOM_KEYS, SWIPE_ACTIONS, makeCustom, cleanCustom, cleanBar, findShortcut, toggleOnBar,
@@ -112,8 +114,9 @@ export class Viewer {
     this._wireShape();
 
     this._applyStatus({ locked: this.ready.locked, input: this.ready.input });
-    const q = this.prefs.get('quality');
-    this.$('tbQuality').value = q in QUALITY && !this.guest ? q : this.ready.quality;
+    // "fast" is Smooth's old name (a Mac or a saved choice from before may still say it).
+    const q = choiceOf(this.prefs.get('quality'));
+    this.$('tbQuality').value = q in QUALITY && !this.guest ? q : choiceOf(this.ready.quality);
     if (!this.guest && q in QUALITY && q !== this.ready.quality) session.send({ t: 'quality', preset: q });
 
     this._every(PING_MS, () => this._ping());
@@ -291,7 +294,7 @@ export class Viewer {
       if (st.link === 'slow') {
         const smooth = this.$('tbQuality').value === 'smooth';
         this.banners.show('slow', { kind: 'warn', icon: 'warn', title: 'The connection is slow.',
-          body: smooth ? 'The picture may lag or look blurry.' : 'The picture may lag. Smooth quality needs less data.',
+          body: smooth ? 'The picture may lag or look blurry.' : 'The picture may lag. Smooth keeps it moving by sending a smaller picture.',
           action: smooth ? undefined : { label: 'Use Smooth', onClick: () => this._setQuality('smooth') },
           dismissible: true });
       } else {
@@ -739,9 +742,6 @@ export class Viewer {
     // A guest only watches: nothing here that would change the Mac or what it sends.
     for (const id of ['tbKeys', 'tbMore']) $(id).hidden = this.guest;
     $('tbQuality').closest('label').hidden = this.guest;
-    // 60 frames a second, on Macs that offer it.
-    const fast = $('tbQuality').querySelector('option[value="fast"]');
-    fast.hidden = fast.disabled = !this.session.caps?.includes('fps60');
 
     // Which display: a button for each (shaped like it), a map of how they're arranged, and the edge flip.
     this.edgeFlip = new EdgeFlip((edge, along) => (this.guest ? null : neighbour(this.displays ?? [], this._shownDisplay(), edge, along)));
@@ -1098,7 +1098,9 @@ export class Viewer {
 
   // Tells the Mac how big its picture is on this screen, in real pixels, so it doesn't send more than can be shown
   // (a phone needs far fewer than a desktop monitor, and fewer pixels means a smoother picture on the same link).
-  // Zooming in asks for up to twice as many. Sent a moment after things settle, and only when it changed.
+  // Zooming in asks for up to twice as many. Sent a moment after things settle, and only when it changed. The first
+  // goes almost at once: the Mac waits for it before starting the picture, so that its first frame is already the
+  // right size (not a full-size one, the biggest frame of the session, followed by a new start at the right size).
   _reportView() {
     if (this.guest || !this.session.caps?.includes('view')) return;
     clearTimeout(this.viewTimer);
@@ -1113,7 +1115,7 @@ export class Viewer {
       if (this.lastViewEdge && Math.abs(edge - this.lastViewEdge) < this.lastViewEdge * 0.08) return;
       this.lastViewEdge = edge;
       this.session.send({ t: 'view', edge });
-    }, 600);
+    }, this.lastViewEdge ? 600 : 50);
   }
 
   _setQuality(preset) {

@@ -8,8 +8,21 @@
 import { RtpHeader, RtpPacket, RtcpRrPacket, RtcpSrPacket, RtcpPayloadSpecificFeedback } from 'werift';
 import { QUALITY, DEFAULT_QUALITY, EDGE_LADDER, EDGE_NEEDS_KBPS } from '../../../site/js/shared/proto.js';
 import { splitAnnexB, packetizeAccessUnit } from './h264.mjs';
+import { ntpNow } from './rtc.mjs';
 
 export const FLOOR_KBPS = 300;
+// The playout-delay extension's value for "show it now": a minimum and a maximum delay of 0 (12 bits each, in 10 ms
+// steps). rtc.mjs negotiates it; on every video packet it keeps the browser from buffering pictures.
+export const PLAYOUT_DELAY_URI = 'http://www.webrtc.org/experiments/rtp-hdrext/playout-delay';
+const PLAYOUT_DELAY_NONE = Buffer.from([0, 0, 0]);
+// abs-send-time: when each video packet left, as 6.18 fixed-point seconds (24 bits). The browser's bandwidth
+// estimator compares these with when the packets arrived; werift's own are wrong (see rtc.mjs, fixSenderClock), and
+// with them the estimate fell on a perfectly good network, taking the picture down with it.
+export const ABS_SEND_TIME_URI = 'http://www.webrtc.org/experiments/rtp-hdrext/abs-send-time';
+export function absSendTime(ntp = ntpNow()) {
+  const v = Number((ntp >> 14n) & 0xffffffn);
+  return Buffer.from([v >> 16, (v >> 8) & 0xff, v & 0xff]);
+}
 export const RTP_MTU = 1200;
 const KEYFRAME_MIN_GAP_MS = 500;
 const REMB_FEEDBACK_COUNT = 15;
@@ -18,23 +31,42 @@ const U32 = 2 ** 32;
 // report can cover three packets, and one of them lost would read as 33% loss and cut the bitrate by a sixth.
 export const LOSS_MIN_PACKETS = 50;
 // How long the bitrate where the link last ran out is remembered (see BitrateController).
-export const CEILING_MEMORY_MS = 30000;
+export const CEILING_MEMORY_MS = 120000;
 // The viewer's "The connection is slow" note follows `link`, which only changes once the link has looked slow (or
 // fine again) for this long: one Wi-Fi hiccup is not a slow connection, and flashing the note for it was misleading.
 export const LINK_SLOW_AFTER_MS = 4000;
 export const LINK_GOOD_AFTER_MS = 6000;
+// Queueing delay: how much longer the round trip takes than the shortest seen lately (RTT_WINDOW_MS). A link that is
+// full makes packets wait in a buffer somewhere, so this grows; jitter on Wi-Fi comes and goes instead. Over
+// QUEUE_FULL_MS on two reports in a row the link is full and the bitrate comes down; over QUEUE_HINT_MS it is a hint
+// that backs up the browser's own estimate (REMB), which otherwise isn't believed on its own (see onRemb).
+export const RTT_WINDOW_MS = 20000;
+export const QUEUE_FULL_MS = 60;
+export const QUEUE_HINT_MS = 25;
+// Loss above this backs up the browser's estimate too (a few percent comes and goes on any Wi-Fi).
+const LOSS_HINT = 0.03;
+// How long a hint counts for.
+const HINT_MS = 3000;
 
 const randomU32 = () => Math.floor(Math.random() * U32);
 const randomU16 = () => Math.floor(Math.random() * 65536);
 
 // --- bitrate control ---
 
-// Starts at the quality preset's bitrate, backs off quickly when the browser reports loss (or estimates less
-// bandwidth than we send), and creeps back up while the link stays clean. Reports a new target only when it moved by
-// more than 10%, so the encoder isn't reconfigured for every small wobble.
+// Starts at the quality preset's bitrate, comes down quickly when the link is full, and creeps back up while it stays
+// clean. Reports a new target only when it moved by more than 10%, so the encoder isn't reconfigured for every small
+// wobble.
 //
-// It remembers the rate at which the link last ran out (the ceiling) for half a minute: below it the target comes
-// back quickly, but near it only creeps. Without that it went straight back up into the same wall every few seconds,
+// "Full" means packets are being lost (over 10%) or are queueing (the round trip is QUEUE_FULL_MS longer than usual),
+// and the cut goes straight to what is getting through, not a fixed step: on a 1.2 Mbit/s link a 5 Mbit/s start used
+// to take six seconds of 70% loss and a frozen picture to come down. The browser's own estimate (REMB) is believed
+// only alongside a hint of either: on a phone's Wi-Fi its delay-based estimate falls on every burst of jitter, and
+// following it down (and then never above it) took a picture on a perfectly good home network from 2.7 Mbit/s to
+// 300 kbit/s and 640x400 in twelve seconds (host.log, November 2026).
+//
+// It remembers the rate at which the link last ran out (the ceiling) for two minutes: below it the target comes back
+// quickly, but near it only creeps. The ceiling is what got through when it ran out (sent, less what was lost), so a
+// burst sent into a full link doesn't count as the link's speed. Without that it went straight back up into the same wall every few seconds,
 // and the picture went sharp, blurry, sharp again with it.
 export class BitrateController {
   // sentKbps: what is actually going out right now (measured), or null when unknown.
@@ -45,6 +77,9 @@ export class BitrateController {
     this.ceiling = 0;       // kbps the link last ran out at, 0 = none known
     this.ceilingAt = -Infinity;
     this.rtt = 0;           // seconds
+    this.rtts = [];         // [time, rtt] over the last RTT_WINDOW_MS, for the shortest round trip
+    this.queues = [];       // the queueing delay (ms) in the last two round trips
+    this.hintAt = -Infinity;
     this.linkSlow = false;  // what `link` says
     this.rawSlow = false;   // what the numbers say right now, and since when
     this.rawSince = now();
@@ -72,9 +107,11 @@ export class BitrateController {
 
   // The link ran out: remember where, then cut to `kbps`. Where is what was really going out, unless the screen was
   // quiet (then the trickle says nothing about the link, and all there is to go on is the target).
-  _cut(t, kbps) {
+  _cut(t, kbps, why, lost = 0) {
+    this.why = why;
+    this.hintAt = t;
     const sent = this.sentKbps();
-    this.ceiling = sent !== null && !this._appLimited() ? Math.min(sent, this.target) : this.target;
+    this.ceiling = sent !== null && !this._appLimited() ? Math.min(sent * (1 - lost), this.target) : this.target;
     this.ceilingAt = t;
     this.lastDecrease = t;
     this._set(kbps);
@@ -94,7 +131,23 @@ export class BitrateController {
   }
 
   // The round-trip time in seconds, whenever there is a new one.
-  noteRtt(rtt) { if (Number.isFinite(rtt)) this.rtt = rtt; }
+  noteRtt(rtt) {
+    if (!Number.isFinite(rtt) || rtt <= 0) return;
+    const t = this.now();
+    this.rtt = rtt;
+    this.rtts.push([t, rtt]);
+    while (this.rtts.length > 1 && t - this.rtts[0][0] > RTT_WINDOW_MS) this.rtts.shift();
+    let min = Infinity;
+    for (const [, r] of this.rtts) min = Math.min(min, r);
+    this.queues.push((rtt - min) * 1000);
+    if (this.queues.length > 2) this.queues.shift();
+    if (this.queueMs > QUEUE_HINT_MS) this.hintAt = t;
+  }
+
+  // The queueing delay in ms that the last two round trips agree on (one slow one is jitter, not a queue).
+  get queueMs() { return this.queues.length ? Math.min(...this.queues) : 0; }
+
+  _hinted(t) { return t - this.hintAt < HINT_MS; }
 
   // Packet loss for our video stream: fractionLost is 0..1 over the last stretch of packets, rtt in seconds (or
   // undefined).
@@ -102,13 +155,24 @@ export class BitrateController {
     const t = this.now();
     this.noteRtt(rtt);
     this.loss = this.loss * 0.6 + fractionLost * 0.4;
+    if (fractionLost > LOSS_HINT) this.hintAt = t;
     this._trackLink(t);
-    if (fractionLost > 0.1) {
-      // Same rule as Google's congestion control: cut by half the loss rate, at most once per round trip (and a bit),
-      // so one burst of loss reported several times over isn't cut for several times over.
+    const queued = this.queueMs > QUEUE_FULL_MS;
+    if (fractionLost > 0.1 || queued) {
+      // At most once per round trip (and a bit), so one burst of loss reported several times over isn't cut for
+      // several times over.
       if (t - this.lastDecrease < 300 + this.rtt * 1000) return;
-      this._cut(t, this.target * (1 - 0.5 * fractionLost));
-    } else if (fractionLost < 0.02 && t - this.lastDecrease > 2000 && t - this.lastIncrease > 1000) {
+      // Google's congestion control cuts by half the loss rate, or to 85% when packets queue. What really got
+      // through (sent, less what was lost) is a better guide still while the screen is busy, and the browser's
+      // estimate is believed here, where the link is known to be full. Never below a quarter in one go.
+      let to = fractionLost > 0.1 ? this.target * (1 - 0.5 * fractionLost) : this.target * 0.85;
+      const sent = this.sentKbps();
+      if (sent !== null && !this._appLimited()) to = Math.min(to, sent * (1 - fractionLost) * (queued ? 0.85 : 0.95));
+      if (this.remb && t - this.rembAt < 2000) to = Math.min(to, Math.max(this.remb * 0.95, this.target * 0.5));
+      const why = fractionLost > 0.1 ? `${Math.round(fractionLost * 100)}% lost` : `packets queueing ${Math.round(this.queueMs)} ms`;
+      this._cut(t, Math.max(to, this.target * 0.25), why, fractionLost);
+    } else if (fractionLost < 0.02 && this.queueMs < QUEUE_HINT_MS && t - this.lastDecrease > 2000 && t - this.lastIncrease > 1000) {
+      this.why = 'link clean';
       this._set(this._raised(t));
       this.lastIncrease = t;
     }
@@ -127,8 +191,8 @@ export class BitrateController {
     if (this._knowsCeiling(t)) {
       next = this.target < this.ceiling * 0.85 ? Math.min(next, this.ceiling * 0.85) : Math.min(next, this.target * 1.03);
     }
-    // The browser's estimate is a ceiling only while we are really using the link (see onRemb).
-    if (this.remb && t - this.rembAt < 5000 && !quiet) next = Math.min(next, Math.max(this.target, this.remb));
+    // The browser's estimate is a ceiling only while we are really using the link and something backs it up (onRemb).
+    if (this.remb && t - this.rembAt < 5000 && !quiet && this._hinted(t)) next = Math.min(next, Math.max(this.target, this.remb));
     return Math.max(next, this.target);
   }
 
@@ -153,9 +217,12 @@ export class BitrateController {
     // it down from 10 Mbit/s, taking the picture's sharpness and size with it (host.log, November 2026). If the link
     // really did get worse, the first movement shows it as loss and a low estimate while busy, and that is acted on.
     if (this._appLimited()) return;
+    // Nothing else says the link is full (no queue building, hardly any loss): the estimate fell on jitter. Not
+    // followed. If the link really is full, the round trip grows or packets go missing within a second or two.
+    if (!this._hinted(t)) return;
     // Busy and the browser says it's getting too much: follow it down, but by at most half, once a second.
     if (t - this.lastDecrease < 1000) return;
-    this._cut(t, Math.max(this.remb * 0.9, this.target * 0.5));
+    this._cut(t, Math.max(this.remb * 0.9, this.target * 0.5), `browser estimates ${Math.round(this.remb)} kbit/s`);
   }
 
   get link() {
@@ -164,7 +231,7 @@ export class BitrateController {
   }
 
   _trackLink(t) {
-    const raw = this.loss > 0.05 || this.rtt > 0.35 || this.target < this.preset.kbps * 0.5;
+    const raw = this.loss > 0.05 || this.rtt > 0.35 || this.queueMs > QUEUE_FULL_MS || this.target < this.preset.kbps * 0.5;
     if (raw !== this.rawSlow) { this.rawSlow = raw; this.rawSince = t; }
     if (raw !== this.linkSlow && t - this.rawSince >= (raw ? LINK_SLOW_AFTER_MS : LINK_GOOD_AFTER_MS)) this.linkSlow = raw;
   }
@@ -226,21 +293,28 @@ export class ResolutionGovernor {
 
 // Frame rate from the link, between a preset's fps (30) and maxFps (60). Up to 60 only after the link has carried
 // the current picture's 60-frame needs with room to spare for a few readings in a row; back to 30 after two readings
-// short of them, so a busy link never trades readable text for motion.
+// short of them, so a busy link never trades readable text for motion. A preset whose starting bitrate already has
+// that room starts at 60: waiting eight seconds at 30 to find out what the start already says was why every session
+// on a good network began choppy.
 export class FpsGovernor {
   constructor({ min = 30, max = 30 } = {}) { this.set(min, max); }
 
-  set(min, max) {
+  // `start`: the bitrate the picture starts at and what it needs at 30 frames a second, when known.
+  set(min, max, start = null) {
     this.min = min;
     this.max = Math.max(min, max);
-    this.fps = this.min;
+    const roomy = start && this.max > this.min && start.targetKbps >= FpsGovernor.need60(start.need30) * 1.3;
+    this.fps = roomy ? this.max : this.min;
     this.up = this.down = 0;
   }
+
+  // What a picture needing `need30` kbit/s at 30 frames a second needs at 60.
+  static need60(need30) { return Math.max(1500, need30 * 1.5); }
 
   // `need30`: kbit/s the picture being sent needs at 30 frames a second. Returns the new rate when it changed.
   update(targetKbps, need30) {
     if (this.max <= this.min) return undefined;
-    const need = Math.max(1500, need30 * 1.5);
+    const need = FpsGovernor.need60(need30);
     if (this.fps === this.max) {
       if (targetKbps < need) {
         this.up = 0;
@@ -370,6 +444,17 @@ export class AudioClock {
   }
 }
 
+// The round trip a receiver report shows, in seconds, from its echo of our last sender report (RFC 3550 6.4.1: now,
+// less when that report left, less how long the browser held it). null without one. werift works out its own but
+// smooths it heavily and only for the newest sender report, which hides a queue building up for seconds.
+export function rttOf(report, ntp = ntpNow()) {
+  if (!report?.lsr) return null;
+  const nowCompact = Number((ntp >> 16n) & 0xffffffffn);
+  const units = (nowCompact - report.lsr - (report.dlsr ?? 0)) >>> 0;
+  const s = units / 65536;
+  return s > 0 && s < 10 ? s : null;
+}
+
 // --- the sender ---
 
 // One per viewer session. Nothing goes out until start() (called once the viewer has signed in).
@@ -388,7 +473,12 @@ export class MediaSender {
     this.recent = [];   // [time, bytes] of video packets sent in the last second
     this.recentBytes = 0;
     this.bitrate = new BitrateController({
-      preset: QUALITY[this.quality], now, onTarget: kbps => onBitrate(kbps), sentKbps: () => this.sentKbps(),
+      preset: QUALITY[this.quality], now, sentKbps: () => this.sentKbps(),
+      onTarget: kbps => {
+        // Why the picture got sharper or blurrier, in host.log: without it a collapse can't be told from a slow link.
+        this.log?.info(`bitrate ${kbps} kbit/s (${this.bitrate?.why ?? 'start'}; sending ${Math.round(this.sentKbps() ?? 0)})`);
+        onBitrate(kbps);
+      },
     });
     this.pacer = new Pacer({
       rateKbps: () => this.bitrate.target,
@@ -472,12 +562,28 @@ export class MediaSender {
   _sendVideoPacket(p, f) {
     this.vseq = (this.vseq + 1) & 0xffff;
     const header = new RtpHeader({ payloadType: 96, sequenceNumber: this.vseq, timestamp: f.ts, marker: p.marker, ssrc: 0 });
+    const { playout, sendTime } = this._extensionIds();
+    const ext = [];
+    if (playout) ext.push({ id: playout, payload: PLAYOUT_DELAY_NONE });
+    if (sendTime) ext.push({ id: sendTime, payload: absSendTime() });
+    if (ext.length) header.extensions = ext;
     this.counters.bytes += p.payload.length;
     this.recent.push([this.now(), p.payload.length]);
     this.recentBytes += p.payload.length;
     this.totals.videoPackets++;
     if (p.marker) { this.counters.frames++; this.totals.videoFrames++; }
     this.video.sendRtp(new RtpPacket(header, p.payload)).catch?.(() => {});
+  }
+
+  // The ids the browser agreed for the header extensions the Mac fills in itself (0: not agreed, nothing added).
+  _extensionIds() {
+    if (!this.extIds) {
+      const list = this.video?.headerExtensions;
+      if (!Array.isArray(list)) return {}; // not negotiated yet: look again next packet
+      const id = uri => list.find(e => e.uri === uri)?.id ?? 0;
+      this.extIds = { playout: id(PLAYOUT_DELAY_URI), sendTime: id(ABS_SEND_TIME_URI) };
+    }
+    return this.extIds;
   }
 
   pushAudio({ ptsUs, data }) {
@@ -494,9 +600,10 @@ export class MediaSender {
       if (p.type === RtcpRrPacket.type || p.type === RtcpSrPacket.type) {
         for (const r of p.reports ?? []) {
           if (r.ssrc !== this.video.ssrc) continue;
-          this.bitrate.noteRtt(this.video.rtt);
+          const rtt = rttOf(r) ?? this.video.rtt;
           const fractionLost = this._lossOver(r);
-          if (fractionLost !== null) this.bitrate.onReport({ fractionLost, rtt: this.video.rtt });
+          if (fractionLost !== null) this.bitrate.onReport({ fractionLost, rtt });
+          else this.bitrate.noteRtt(rtt);
         }
       } else if (p.type === RtcpPayloadSpecificFeedback.type && p.feedback?.count === REMB_FEEDBACK_COUNT) {
         this.bitrate.onRemb(Number(p.feedback.bitrate));

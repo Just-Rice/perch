@@ -5,7 +5,9 @@
 //   * a diagonal gradient that scrolls 4 px a frame, so every frame has motion (realistic P-frames);
 //   * a bouncing white square, easy to follow by eye;
 //   * the frame number as 32 black/white blocks across the top 16 rows (bit 0 on the left), so a receiver can read
-//     back which frame it got, for loss and latency tests.
+//     back which frame it got, for loss and latency tests;
+//   * when the picture was made, as the wall clock's milliseconds (low 32 bits), in the same blocks on the next 16
+//     rows: a browser on the same Mac reads it back and knows how long that picture took to reach its screen.
 import Foundation
 import CoreVideo
 
@@ -45,14 +47,16 @@ public final class SyntheticVideoSource {
         let by = bounce(index * 5, range: height - box)
         let block = Self.counterBlock(width: width)
         let counter = UInt32(truncatingIfNeeded: index)
+        let madeAt = UInt32(truncatingIfNeeded: Int64(Date().timeIntervalSince1970 * 1000))
 
         // Luma: video range is 16 (black) to 235 (white).
         let yBase = CVPixelBufferGetBaseAddressOfPlane(pb, 0)!.assumingMemoryBound(to: UInt8.self)
         let yStride = CVPixelBufferGetBytesPerRowOfPlane(pb, 0)
         for y in 0..<height {
             let row = yBase + y * yStride
-            if y < 16 {
-                for x in 0..<width { row[x] = (counter >> UInt32(min(x / block, 31))) & 1 == 1 ? 235 : 16 }
+            if y < 32 {
+                let bits = y < 16 ? counter : madeAt
+                for x in 0..<width { row[x] = (bits >> UInt32(min(x / block, 31))) & 1 == 1 ? 235 : 16 }
                 continue
             }
             let inBoxRow = y >= by && y < by + box
@@ -65,9 +69,9 @@ public final class SyntheticVideoSource {
         let cStride = CVPixelBufferGetBytesPerRowOfPlane(pb, 1)
         for y in 0..<(height / 2) {
             let row = cBase + y * cStride
-            let grey = y * 2 < 16 || (y * 2 >= by && y * 2 < by + box)
+            let grey = y * 2 < 32 || (y * 2 >= by && y * 2 < by + box)
             for x in 0..<(width / 2) {
-                if grey && (y * 2 < 16 || (x * 2 >= bx && x * 2 < bx + box)) {
+                if grey && (y * 2 < 32 || (x * 2 >= bx && x * 2 < bx + box)) {
                     row[x * 2] = 128; row[x * 2 + 1] = 128
                 } else {
                     row[x * 2] = UInt8(16 + (x + shift / 2) % 224)

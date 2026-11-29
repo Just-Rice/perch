@@ -3,6 +3,7 @@
 // In normal use none of these can be changed: the host only accepts sign-ins from the real website, makes passkeys
 // for the real RP ID and uses the public brokers. Test overrides are honoured ONLY when PERCH_TEST=1, so a stray
 // environment variable can never point a real Mac at some other website or broker. See docs/PROTOCOL.md, "Test mode".
+import { parseNetem } from './netem.mjs';
 import { randomBytes } from 'node:crypto';
 import { APP_ORIGIN, RP_ID, CONNECT_URL, BROKERS, ICE_SERVERS } from '../../../site/js/shared/proto.js';
 import { toB64url } from '../../../site/js/shared/bytes.js';
@@ -56,6 +57,8 @@ export function loadConfig(env = process.env) {
     // PERCH_ICE=none: host candidates only, plus loopback so tests work on a Mac with no network.
     iceServers: iceNone ? [] : ICE_SERVERS,
     iceLoopback: iceNone,
+    // PERCH_TEST_NETEM: a pretend slow, jittery or lossy link for what the Mac sends (src/netem.mjs).
+    netem: parseNetem(t('PERCH_TEST_NETEM')),
     logLevel: ['debug', 'info', 'warn', 'error'].includes(env.PERCH_LOG) ? env.PERCH_LOG : (test ? 'debug' : 'info'),
     // Host tests drive the controller over this extra file descriptor (src/test-rpc.mjs).
     testRpcFd: testRpcFd(t('PERCH_TEST_RPC_FD')),

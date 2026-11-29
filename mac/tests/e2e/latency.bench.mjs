@@ -10,7 +10,8 @@
 // PERCH_TEST_NETEM puts a pretend link between the Mac and Chrome (host/node/src/netem.mjs), e.g.
 //   PERCH_TEST_NETEM=rate=3000,delay=20,jitter=10 node tests/e2e/latency.bench.mjs 40 balanced
 // and the run then also prints, each second, what arrived (kbit/s) and the picture's height, and the host's bitrate
-// decisions.
+// decisions. PERCH_SYNTHETIC_BUSY=1 makes the test picture as hard to compress as a scrolling page, so every frame is
+// as big as the bitrate allows.
 import { spawn, execFileSync } from 'node:child_process';
 import { createServer } from 'node:net';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
@@ -56,7 +57,7 @@ async function freshCode() {
 // bits) when the app made the picture, as 32 blocks across (bit 0 on the left).
 const PROBE = `(() => {
   const v = document.getElementById('video');
-  const st = window.__bench = { samples: [], recv: [], toPresent: [], toDisplay: [], frames: 0, missed: 0, last: null, sizes: {} };
+  const st = window.__bench = { samples: [], cb: [], recv: [], toPresent: [], toDisplay: [], frames: 0, missed: 0, last: null, sizes: {} };
   let canvas, ctx;
   const step = (now, meta) => {
     const w = meta.width, h = meta.height;
@@ -72,6 +73,9 @@ const PROBE = `(() => {
     const shown = (performance.timeOrigin + meta.expectedDisplayTime) % 2 ** 32;
     const ms = (shown - stamp + 2 ** 32) % 2 ** 32;
     if (ms < 5000) st.samples.push(ms);
+    // The same, to when this callback runs (in the frame that first paints the picture): one clock for every mode.
+    const cbMs = ((performance.timeOrigin + now) % 2 ** 32 - stamp + 2 ** 32) % 2 ** 32;
+    if (cbMs < 5000) st.cb.push(cbMs);
     // receiveTime: when the frame's last packet arrived. Before it is the Mac and the network; after it, the browser.
     if (meta.receiveTime) {
       const r = ((performance.timeOrigin + meta.receiveTime) % 2 ** 32 - stamp + 2 ** 32) % 2 ** 32;
@@ -114,6 +118,9 @@ async function measure(page, preset) {
   const series = [];
   let prev = s0;
   for (let i = 0; i < SECONDS; i++) {
+    // PERCH_BENCH_KEYFRAMES=1: a fresh keyframe every second (what a lost packet or a new viewer costs), so the worst
+    // delay shows how long the biggest frames take to get through.
+    if (process.env.PERCH_BENCH_KEYFRAMES) await page.eval(`window.__perch.conn.send({ t: 'keyframe' })`);
     await sleep(1000);
     const now = await page.eval(STATS + `.then(o => Object.assign(o, { h: document.getElementById('video').videoHeight }))`);
     series.push(`${Math.round((now.bytes - prev.bytes) * 8 / 1000)}@${now.h}`);
@@ -129,6 +136,7 @@ async function measure(page, preset) {
     preset,
     p50: pct(a, 0.5), p95: pct(a, 0.95), max: a.at(-1), mean: a.reduce((x, y) => x + y, 0) / (a.length || 1),
     recv50: pct(rv, 0.5), recv95: pct(rv, 0.95),
+    cb50: pct(st.cb.slice().sort((x, y) => x - y), 0.5), cb95: pct(st.cb.slice().sort((x, y) => x - y), 0.95),
     toPresent: pct(st.toPresent.slice().sort((x, y) => x - y), 0.5),
     toDisplay: pct(st.toDisplay.slice().sort((x, y) => x - y), 0.5),
     fps: st.frames / secs, missed: st.missed, sizes: st.sizes,
@@ -139,6 +147,24 @@ async function measure(page, preset) {
     dropped: d('dropped'), lost: d('lost'), nacks: d('nacks'), plis: d('plis'),
     decoder: s1.decoder, rttMs: (s1.rtt ?? NaN) * 1000, series,
   };
+}
+
+// Mouse moves from Chrome (as a real mouse would make them) to the app, which with --echo-input reports each one
+// with the time it would have moved the Mac's pointer. Returns the delays in ms, or null without Accessibility.
+async function measureInput(page, n = 40) {
+  const box = await page.eval(`(() => { const r = document.getElementById('surface').getBoundingClientRect(); return { x: r.left + r.width / 4, y: r.top + r.height / 2 }; })()`);
+  const from = Date.now();
+  const sent = [];
+  for (let i = 0; i < n; i++) {
+    sent.push(Date.now());
+    await page.mouse('mouseMoved', box.x + i * 7, box.y);
+    await sleep(60);
+  }
+  await sleep(300);
+  const r = await api('test/input-echo');
+  const echoes = (r.result ?? r).filter(e => e.t === 'm' && e.at >= from);
+  if (!echoes.length) return null;
+  return echoes.slice(-n).map((e, i, a) => e.at - sent[sent.length - a.length + i]).sort((x, y) => x - y);
 }
 
 try {
@@ -152,6 +178,7 @@ try {
       PERCH_TEST_ORIGIN: `http://localhost:${stack.port}`, PERCH_RP_ID: 'localhost', PERCH_SITE: `${stack.base}connect.html`,
       PERCH_SETUP_PORT: String(setup.port), PERCH_SETUP_KEY: setup.key,
       ...(process.env.PERCH_TEST_NETEM ? { PERCH_TEST_NETEM: process.env.PERCH_TEST_NETEM } : {}),
+      ...(process.env.PERCH_SYNTHETIC_BUSY ? { PERCH_SYNTHETIC_BUSY: process.env.PERCH_SYNTHETIC_BUSY } : {}),
     },
     stdio: ['ignore', 'pipe', 'pipe'],
   });
@@ -173,9 +200,12 @@ try {
   await page.click('#btnCreate');
   await page.waitScreen('code', { timeoutMs: 20000 });
   await page.click('#code');
-  await page.type(await freshCode());
+  const code = await freshCode();
+  const typed = Date.now();
+  await page.type(code);
   await page.waitScreen('viewer', { timeoutMs: 20000 });
   await page.waitFor(`document.getElementById('video').videoWidth > 0`, { timeoutMs: 20000, what: 'video from the app' });
+  console.log(`start     code typed to the first picture: ${Date.now() - typed} ms (no STUN here: this Mac's own network only)`);
 
   const results = [];
   for (const preset of PRESETS) {
@@ -183,7 +213,7 @@ try {
     results.push(r);
     const size = Object.entries(r.sizes).sort((x, y) => y[1] - x[1])[0]?.[0] ?? '?';
     console.log(`${preset.padEnd(9)} delay ${r.p50.toFixed(0).padStart(3)} ms median, ${r.p95.toFixed(0).padStart(3)} p95, ${String(r.max).padStart(3)} worst · ` +
-      `received after ${r.recv50.toFixed(0)} ms (p95 ${r.recv95.toFixed(0)}), then ${r.toPresent.toFixed(0)} ms to the compositor and ` +
+      `painted ${r.cb50.toFixed(0)} ms (p95 ${r.cb95.toFixed(0)}) · received after ${r.recv50.toFixed(0)} ms (p95 ${r.recv95.toFixed(0)}), then ${r.toPresent.toFixed(0)} ms to the compositor and ` +
       `${r.toDisplay.toFixed(0)} ms to the screen · ` +
       `${r.fps.toFixed(1)} fps shown (${r.missed} skipped) · ${size} · ${r.kbps.toFixed(0)} kbit/s · ` +
       `jitter buffer ${r.jitterMs.toFixed(1)} ms, decode ${r.decodeMs.toFixed(1)} ms, receive→decoded ${r.procMs.toFixed(1)} ms · ` +
@@ -192,6 +222,11 @@ try {
   }
   if (process.env.PERCH_TEST_NETEM || process.env.PERCH_BENCH_SERIES) {
     for (const line of perch.log.split('\n')) if (/ bitrate \d+ kbit\/s| capture changed|pretend link/.test(line)) console.log('  host: ' + line.replace(/^.*?(INFO|DEBUG)\s+/, '').slice(0, 160));
+  }
+  if (!process.env.PERCH_BENCH_NO_INPUT) {
+    const d = await measureInput(page);
+    console.log(d ? `input     mouse move to the Mac: ${pct(d, 0.5)} ms median, ${pct(d, 0.95)} p95, ${d.at(-1)} worst (${d.length} moves)`
+      : 'input     not measured (this terminal has no Accessibility permission, so the session is view only)');
   }
   if (process.env.PERCH_BENCH_JSON) writeFileSync(process.env.PERCH_BENCH_JSON, JSON.stringify(results, null, 2));
   if (process.env.PERCH_BENCH_LOG) writeFileSync(process.env.PERCH_BENCH_LOG, perch.log);

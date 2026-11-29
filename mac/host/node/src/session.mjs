@@ -546,6 +546,7 @@ export class Session {
         const before = this.captureEdge();
         const first = this.viewEdge == null;
         this.viewEdge = Math.min(8192, Math.max(320, Math.round(msg.edge)));
+        this.log?.debug(`view: ${this.viewEdge} pixels${first ? ' (first)' : ''}`);
         // The first one is what the Mac waits for before starting the picture (controller.mjs, FIRST_VIEW_WAIT_MS).
         if (first || this.captureEdge() !== before) this.hub.captureChanged(this);
         return;

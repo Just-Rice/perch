@@ -7,7 +7,10 @@
 //   * the frame number as 32 black/white blocks across the top 16 rows (bit 0 on the left), so a receiver can read
 //     back which frame it got, for loss and latency tests;
 //   * when the picture was made, as the wall clock's milliseconds (low 32 bits), in the same blocks on the next 16
-//     rows: a browser on the same Mac reads it back and knows how long that picture took to reach its screen.
+//     rows: a browser on the same Mac reads it back and knows how long that picture took to reach its screen;
+//   * with PERCH_SYNTHETIC_BUSY=1 in the environment, noise that changes every frame across the lower half: as hard
+//     to compress as scrolling text or a video, so every frame is as big as the bitrate allows (for the latency
+//     bench, where the plain pattern's small frames say nothing about pacing).
 import Foundation
 import CoreVideo
 
@@ -15,6 +18,9 @@ public final class SyntheticVideoSource {
     public let width: Int
     public let height: Int
     private var pool: CVPixelBufferPool?
+
+    private let busy = ProcessInfo.processInfo.environment["PERCH_SYNTHETIC_BUSY"] == "1"
+    private var noise: UInt32 = 0x1234_5678
 
     public init(width: Int, height: Int) {
         self.width = width
@@ -60,6 +66,21 @@ public final class SyntheticVideoSource {
                 continue
             }
             let inBoxRow = y >= by && y < by + box
+            if busy && y >= height / 2 {
+                // 16-pixel blocks of a new grey each frame: nothing to predict from the last frame, but each block
+                // is flat, so it compresses about as well as real busy content instead of not at all.
+                if y % 16 == 0 || y == height / 2 {
+                    for bxi in 0..<((width + 15) / 16) {
+                        noise ^= noise << 13; noise ^= noise >> 17; noise ^= noise << 5
+                        let v = UInt8(16 + noise % 220)
+                        for x in (bxi * 16)..<min(width, bxi * 16 + 16) { row[x] = v }
+                    }
+                } else {
+                    let above = row - yStride
+                    for x in 0..<width { row[x] = above[x] }
+                }
+                continue
+            }
             for x in 0..<width {
                 row[x] = inBoxRow && x >= bx && x < bx + box ? 235 : UInt8(16 + (x + y + shift) % 220)
             }

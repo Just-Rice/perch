@@ -331,7 +331,8 @@ export class Controller {
         return;
       case 'input-echo':
         if (this.config.test) {
-          this.inputEcho.push(ev.ev);
+          // `at` (when the app got it, wall-clock ms) rides along for the latency bench.
+          this.inputEcho.push(Number.isFinite(ev.at) ? { ...ev.ev, at: ev.at } : ev.ev);
           if (this.inputEcho.length > ECHO_KEEP) this.inputEcho.splice(0, this.inputEcho.length - ECHO_KEEP);
         }
         return;
@@ -438,6 +439,7 @@ export class Controller {
   }
 
   _sendCapture(session) {
+    session.log?.debug?.('capture asked for');
     const preset = QUALITY[session.quality] ?? QUALITY[DEFAULT_QUALITY];
     // Detail first (Sharp): the encoder drops frames rather than go coarser than this. An older app ignores it.
     const maxQp = session.captureMaxQp?.() ?? preset.maxQp;

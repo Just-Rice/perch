@@ -1115,7 +1115,7 @@ export class Viewer {
       if (this.lastViewEdge && Math.abs(edge - this.lastViewEdge) < this.lastViewEdge * 0.08) return;
       this.lastViewEdge = edge;
       this.session.send({ t: 'view', edge });
-    }, this.lastViewEdge ? 600 : 50);
+    }, this.lastViewEdge ? 600 : 0);
   }
 
   _setQuality(preset) {

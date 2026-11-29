@@ -34,12 +34,13 @@ const CLIP_PART = 48 * 1024;             // base64 characters per piece of a pic
 const CLIP_BACKLOG = 2 * 1024 * 1024;    // pieces wait while this much is still queued on the connection
 const PASTE_WAIT_MS = 400;               // after Ctrl+V, how long the browser's paste event gets before the PC pastes its own
 
+// What each preset puts first (shared/proto.js). "fast" is Smooth's old name: a PC or a saved choice may still say it.
 const QUALITY_TEXT = {
-  smooth: ['Smooth', 'Less data, a softer picture'],
-  balanced: ['Balanced', 'Sharp enough, moves well'],
-  sharp: ['Sharp', 'Small text stays crisp'],
-  fast: ['60 frames a second', 'For fast links and games'],
+  smooth: ['Smooth', 'Motion first: always 60 frames a second, a smaller picture when the link is tight'],
+  balanced: ['Balanced', 'Sharp and fluid while the link has room'],
+  sharp: ['Sharp', 'Detail first: crisp text at full size, fewer frames when the link is tight'],
 };
+const choiceOf = q => (q === 'fast' ? 'smooth' : q);
 const SHAPE_TEXT = { fit: 'Whole screen', fill: 'Fill this screen', stretch: 'Stretch to fill' };
 const ANCHOR_TEXT = {
   'top-left': 'top left', top: 'top', 'top-right': 'top right', left: 'left', right: 'right',
@@ -136,8 +137,8 @@ export class Viewer {
     this._wireShape();
 
     this._applyStatus({ locked: this.ready.locked, input: this.ready.input });
-    const q = this.prefs.get('quality');
-    this._showQuality(q in QUALITY && !this.guest ? q : this.ready.quality);
+    const q = choiceOf(this.prefs.get('quality'));
+    this._showQuality(q in QUALITY && !this.guest ? q : choiceOf(this.ready.quality));
     if (!this.guest && q in QUALITY && q !== this.ready.quality) session.send({ t: 'quality', preset: q });
 
     this._every(PING_MS, () => this._ping());
@@ -312,7 +313,7 @@ export class Viewer {
       if (st.link === 'slow') {
         const smooth = this.quality === 'smooth';
         this.banners.show('slow', { kind: 'warn', icon: 'warn', title: 'The connection is slow.',
-          body: smooth ? 'The picture may lag or look blurry.' : 'The picture may lag. Smooth quality needs less data.',
+          body: smooth ? 'The picture may lag or look blurry.' : 'The picture may lag. Smooth keeps it moving by sending a smaller picture.',
           action: smooth ? undefined : { label: 'Use Smooth', onClick: () => this._setQuality('smooth') },
           dismissible: true });
       } else {
@@ -858,9 +859,8 @@ export class Viewer {
     on('tweaksClose', 'click', () => this._toggleTweaks(false));
     this._on($('tweaks'), 'keydown', e => { if (e.key === 'Escape') { e.preventDefault(); this._toggleTweaks(false); } });
 
-    // Picture quality, with 60 frames a second on PCs that offer it. A guest can't change what the PC sends.
+    // Picture quality. A guest can't change what the PC sends.
     $('qualityGroup').hidden = this.guest;
-    $('qFastWrap').hidden = !this.session.caps?.includes('fps60');
     for (const r of document.querySelectorAll('#qualityGroup input')) this._on(r, 'change', () => { if (r.checked) this._setQuality(r.value); });
 
     on('optSound', 'change', e => this._setMuted(!e.target.checked));
@@ -1094,8 +1094,8 @@ export class Viewer {
 
     // Picture
     for (const q of Object.keys(QUALITY_TEXT)) {
-      if (!owner || (q === 'fast' && !this.session.caps?.includes('fps60'))) continue;
-      add('Picture', { id: `quality-${q}`, icon: q === 'fast' ? 'bolt' : 'display', label: `Quality: ${QUALITY_TEXT[q][0]}`,
+      if (!owner) continue;
+      add('Picture', { id: `quality-${q}`, icon: q === 'smooth' ? 'bolt' : 'display', label: `Quality: ${QUALITY_TEXT[q][0]}`,
         hint: QUALITY_TEXT[q][1], keywords: 'quality picture resolution fps frames blurry sharp', state: () => (this.quality === q ? 'Now' : null),
         run: () => this._setQuality(q) });
     }
@@ -1389,7 +1389,9 @@ export class Viewer {
 
   // Tells the PC how big its picture is on this screen, in real pixels, so it doesn't send more than can be shown
   // (a phone needs far fewer than a desktop monitor, and fewer pixels means a smoother picture on the same link).
-  // Zooming in asks for up to twice as many. Sent a moment after things settle, and only when it changed.
+  // Zooming in asks for up to twice as many. Sent a moment after things settle, and only when it changed. The first
+  // goes almost at once: the Mac waits for it before starting the picture, so that its first frame is already the
+  // right size (not a full-size one, the biggest frame of the session, followed by a new start at the right size).
   _reportView() {
     if (this.guest || !this.session.caps?.includes('view')) return;
     clearTimeout(this.viewTimer);
@@ -1404,7 +1406,7 @@ export class Viewer {
       if (this.lastViewEdge && Math.abs(edge - this.lastViewEdge) < this.lastViewEdge * 0.08) return;
       this.lastViewEdge = edge;
       this.session.send({ t: 'view', edge });
-    }, 600);
+    }, this.lastViewEdge ? 600 : 0);
   }
 
   _setQuality(preset) {
@@ -1416,6 +1418,7 @@ export class Viewer {
   }
 
   _showQuality(preset) {
+    preset = choiceOf(preset);
     this.quality = preset;
     for (const r of document.querySelectorAll('#qualityGroup input')) r.checked = r.value === preset;
   }

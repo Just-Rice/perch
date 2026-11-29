@@ -12,6 +12,7 @@ import path from 'node:path';
 import { APP_ORIGIN, RP_ID, CONNECT_URL, BROKERS, ICE_SERVERS } from '../../site/js/shared/proto.js';
 import { toB64url } from '../../site/js/shared/bytes.js';
 import { defaultHome } from './store.mjs';
+import { parseNetem } from './netem.mjs';
 import pkg from '../package.json' with { type: 'json' };
 
 export const HOST_VERSION = pkg.version;
@@ -73,6 +74,8 @@ export function loadConfig(env = process.env, platform = process.platform) {
     // ROOST_ICE=none: host candidates only, plus loopback so tests work on a PC with no network.
     iceServers: iceNone ? [] : ICE_SERVERS,
     iceLoopback: iceNone,
+    // ROOST_TEST_NETEM: a pretend slow, jittery or lossy link for what the PC sends (src/netem.mjs).
+    netem: parseNetem(t('ROOST_TEST_NETEM')),
     logLevel: ['debug', 'info', 'warn', 'error'].includes(env.ROOST_LOG) ? env.ROOST_LOG : (test ? 'debug' : 'info'),
     // Host tests drive the controller over an extra file descriptor, or (on every system, and the only way that
     // works reliably on Windows) a localhost TCP port the test listens on (src/test-rpc.mjs).

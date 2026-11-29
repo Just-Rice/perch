@@ -125,7 +125,9 @@ export function settings(ctx) {
     }
     if (!pending.has('micOutput')) micOutput.value = chosen;
     if (!pending.has('quality')) {
-      for (const r of document.querySelectorAll('#setQuality input[type=radio]')) r.checked = r.value === s.quality;
+      // "fast" is Smooth's old name, which a setting saved before may still have.
+      const q = s.quality === 'fast' ? 'smooth' : s.quality;
+      for (const r of document.querySelectorAll('#setQuality input[type=radio]')) r.checked = r.value === q;
     }
     // Starting with Windows can be switched off behind Roost's back (Task Manager › Startup apps), or fail.
     const status = String(st.loginItem?.status ?? '');

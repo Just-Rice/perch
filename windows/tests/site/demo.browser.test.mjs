@@ -105,7 +105,7 @@ test('the Command palette: Ctrl+Alt+Shift+K, search, arrow keys and Enter run an
   assert.ok(!keysOf(await messages(page, n)).some(k => k.startsWith('KeyK')), 'the shortcut itself never reaches the PC');
   // Everything is there: quality, displays, keys, clipboard, the Dock, the session.
   const all = await page.eval(`[...document.querySelectorAll('#paletteList .pi')].map(li => li.dataset.id)`);
-  for (const id of ['quality-fast', 'shape-fill', 'display-2', 'deck', 'swap', 'press-taskManager', 'press-altTab', 'paste', 'copy',
+  for (const id of ['quality-smooth', 'shape-fill', 'display-2', 'deck', 'swap', 'press-taskManager', 'press-altTab', 'paste', 'copy',
     'clip-sync', 'capture', 'dock-bottom-right', 'dock-orb', 'stats', 'disconnect', 'window-whole']) assert.ok(all.includes(id), id);
   assert.ok(!all.includes('press-lock'), 'no Win+L: Windows keeps it for itself');
   await page.shotAll('viewer-palette', { views: { desktop: DESKTOP }, schemes: ['light', 'dark'] });
@@ -531,7 +531,6 @@ test('desktop: the Dock’s controls — quality, Key deck, Tweaks, full screen,
   await page.click('#dkTweaks');
   await sleep(300);
   await page.click('#qualityGroup input[value="sharp"]');
-  assert.equal(await hidden(page, 'qFastWrap'), false, '60 frames a second, on a PC that offers it');
   await page.waitFor(`window.__roost.demoMessages.slice(${n}).some(m => m.t === 'quality')`);
   const ctl = (await messages(page, n)).filter(m => m.channel === 'control' && m.t === 'quality');
   assert.deepEqual(ctl.map(m => m.preset), ['sharp']);

@@ -6,11 +6,13 @@
 // is sent once gathering has finished, so a single rendezvous message carries everything. The exact offer and
 // answer texts are kept because the sign-in proofs are bound to them (site/js/shared/bind.js).
 import { RTCPeerConnection, RTCSctpTransport, Connection, createSelfSignedCertificate, SignatureAlgorithm, HashAlgorithm,
-  NamedCurveAlgorithm, useH264, useOPUS, useNACK, usePLI, useREMB, useSdesMid, useAbsSendTime } from 'werift';
+  NamedCurveAlgorithm, useH264, useOPUS, useNACK, usePLI, useREMB, useSdesMid, useAbsSendTime,
+  RTCRtpHeaderExtensionParameters } from 'werift';
 import { CONTROL_CHANNEL, INPUT_CHANNEL, POINTER_CHANNEL } from '../../site/js/shared/proto.js';
 import { fingerprintBytes } from '../../site/js/shared/bind.js';
 import { routeOf } from '../../site/js/shared/route.js';
 import { X509Certificate } from 'node:crypto';
+import { netemSend } from './netem.mjs';
 
 export const VIDEO_FMTP = 'profile-level-id=42e01f;packetization-mode=1;level-asymmetry-allowed=1';
 // Constrained High: the same picture in about a fifth fewer bits (measured on a scrolling screen at 60 frames a second:
@@ -28,6 +30,33 @@ export function profileOf(codec) {
 // stereo/sprop-stereo make browsers decode both channels instead of folding the PC's sound down to mono.
 export const OPUS_FMTP = 'minptime=10;useinbandfec=1;stereo=1;sprop-stereo=1';
 export const GATHER_TIMEOUT_MS = 5000;
+
+// The wall clock as a 64-bit NTP timestamp (seconds since 1900 above, the fraction of a second below).
+const NTP_EPOCH_OFFSET_S = 2208988800;
+export function ntpNow(ms = performance.timeOrigin + performance.now()) {
+  const sec = Math.floor(ms / 1000);
+  const frac = Math.floor((ms - sec * 1000) / 1000 * 2 ** 32);
+  return (BigInt(sec + NTP_EPOCH_OFFSET_S) << 32n) | BigInt(Math.min(frac, 2 ** 32 - 1));
+}
+
+// werift 0.25.0 makes its NTP time wrongly: the fraction of a second is the decimal digits of the seconds read as a
+// whole number ("…9.5" gives 5/2^32 s, not half a second). The sender reports carry that time, so the browser's
+// view of when packets were sent is scrambled, and the abs-send-time on every video packet is made from it too
+// (fixed in media.mjs: the PC writes its own). Here the sender keeps the right time instead: werift sets
+// sender.ntpTimestamp for every packet it sends and reads it back for the next sender report.
+export function fixSenderClock(sender) {
+  if (!sender || Object.getOwnPropertyDescriptor(sender, 'ntpTimestamp')?.set) return;
+  let value = sender.ntpTimestamp ?? 0n;
+  Object.defineProperty(sender, 'ntpTimestamp', {
+    configurable: true, enumerable: true,
+    get: () => value,
+    set: () => { value = ntpNow(); },
+  });
+}
+// Chrome's playout-delay extension. Sent as "no delay at all" (min 0, max 0), it puts the browser in the mode cloud
+// gaming uses: each picture is shown as soon as it is decoded, instead of being held back to even out the frames'
+// arrival. A browser that doesn't know it ignores it. See media.mjs, PLAYOUT_DELAY_NONE.
+export const PLAYOUT_DELAY_URI = 'http://www.webrtc.org/experiments/rtp-hdrext/playout-delay';
 
 // Two fixes for werift 0.25.0, applied once, before any peer is made:
 //
@@ -110,7 +139,10 @@ export function peerConfig({ iceServers = [], iceLoopback = false, dtlsKeys = nu
       audio: [useOPUS({ parameters: OPUS_FMTP })],
     },
     // abs-send-time lets the browser's bandwidth estimator (the source of REMB) measure delay changes.
-    headerExtensions: { video: [useSdesMid(), useAbsSendTime()], audio: [useSdesMid()] },
+    headerExtensions: {
+      video: [useSdesMid(), useAbsSendTime(), new RTCRtpHeaderExtensionParameters({ uri: PLAYOUT_DELAY_URI })],
+      audio: [useSdesMid()],
+    },
     bundlePolicy: 'max-bundle',
     iceStunGatherTimeout: 3,
     // Test mode without STUN: also offer a loopback candidate so two processes on one PC always find each other.
@@ -129,13 +161,20 @@ function waitForGathering(pc, timeoutMs) {
 }
 
 export class HostPeer {
-  constructor({ iceServers = [], iceLoopback = false, dtlsKeys = null, log = null } = {}) {
+  constructor({ iceServers = [], iceLoopback = false, dtlsKeys = null, log = null, netem = null } = {}) {
     applyWeriftPatches();
     this.log = log;
+    this.netem = netem; // tests only: a pretend link for what this PC sends (netem.mjs)
     this.pc = new RTCPeerConnection(peerConfig({ iceServers, iceLoopback, dtlsKeys }));
-    this.videoTransceiver = this.pc.addTransceiver('video', { direction: 'sendonly' });
+    // Picture and sound in streams of their own, so the browser doesn't lip-sync them: with both in one stream (or no
+    // stream named, which Chrome treats the same) it holds every picture back to line up with the sound's buffer,
+    // measured on Perch as 15–27 ms of extra delay on every frame. On a remote screen a picture that is a few
+    // milliseconds ahead of its sound is unnoticeable, and the pointer following the hand is not.
+    this.videoTransceiver = this.pc.addTransceiver('video', { direction: 'sendonly', streams: [{ id: 'roost-screen' }] });
     // Both ways: the PC's sound goes out, and the viewer's microphone can come back on the same line.
-    this.audioTransceiver = this.pc.addTransceiver('audio', { direction: 'sendrecv' });
+    this.audioTransceiver = this.pc.addTransceiver('audio', { direction: 'sendrecv', streams: [{ id: 'roost-sound' }] });
+    fixSenderClock(this.videoTransceiver.sender);
+    fixSenderClock(this.audioTransceiver.sender);
     /** Called with each RTP packet of the viewer's microphone (set by the session). */
     this.onMicRtp = null;
     this.audioTransceiver.onTrack.subscribe(track => {
@@ -170,10 +209,20 @@ export class HostPeer {
   // Resolves to the complete offer text, exactly as it must be sent.
   async createOffer({ timeoutMs = GATHER_TIMEOUT_MS } = {}) {
     await this.pc.setLocalDescription(await this.pc.createOffer());
+    if (this.netem) this._pretendLink();
     const complete = await waitForGathering(this.pc, timeoutMs);
     if (!complete) this.log?.warn('ICE gathering did not finish in time; sending the candidates found so far');
     this.offerSdp = this.pc.localDescription.sdp;
     return this.offerSdp;
+  }
+
+  // Tests only: everything this PC sends goes through the pretend link first.
+  _pretendLink() {
+    const ice = this.pc.iceTransports?.[0]?.connection;
+    if (!ice || typeof ice.send !== 'function') throw new Error('werift changed: no ICE connection to send through');
+    ice.send = netemSend(ice.send, this.netem);
+    this.netemStats = ice.send.stats;
+    this.log?.info(`pretend link: ${JSON.stringify(this.netem)}`);
   }
 
   // `sdp` must be the answer text exactly as it arrived; it is part of the binding.

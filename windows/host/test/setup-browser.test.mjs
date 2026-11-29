@@ -803,8 +803,9 @@ test('Control Center: every flow in a real browser', { skip: !existsSync(CHROME)
     await click(page, 'label.choice:has(input[value=sharp])');
     await until(() => lastPatch()?.quality === 'sharp', 'quality sharp');
     assert.equal(await evaluate(page, `document.querySelector('#setQuality input[value=sharp]').checked`), true);
-    await click(page, 'label.choice:has(input[value=fast])');
-    await until(() => lastPatch()?.quality === 'fast', 'quality fast');
+    await click(page, 'label.choice:has(input[value=smooth])');
+    await until(() => lastPatch()?.quality === 'smooth', 'quality smooth');
+    assert.equal(await evaluate(page, `document.querySelector('#setQuality input[value=fast]')`), null, 'Fast is Smooth now');
 
     // A refused change goes back, with the reason, in that card.
     mock.failNext('updateSettings', 'That didn\'t work. Please try again.');

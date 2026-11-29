@@ -606,6 +606,13 @@ final class AppController: NSObject, NSApplicationDelegate, @unchecked Sendable 
             warn("refused to open \(url.scheme ?? "a") URL (only http and https are allowed)")
             return
         }
+        // --no-ui (how the tests run the app): no menu bar item, and no browser tabs either. Every test run starts
+        // from an empty home, which the host takes as a first run and asks to open Setup: one dead tab per run in
+        // the browser of whoever ran the tests.
+        if options.noUI {
+            Log.shared.info("not opening \(url.host ?? "a page") (--no-ui)")
+            return
+        }
         NSWorkspace.shared.open(url)
     }
 

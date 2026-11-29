@@ -35,7 +35,7 @@ struct Options {
 
       --synthetic             test pattern and tone instead of the real screen and sound
       --echo-input            report input to the host instead of performing it
-      --no-ui                 no menu bar item, no notifications (tests, CI)
+      --no-ui                 no menu bar item, no notifications, no browser tabs (tests, CI)
       --node <path>           Node.js to run the host with (else $PERCH_NODE, the bundled one, Homebrew's)
       --host <path>           host script (else Contents/Resources/host/perch-host.mjs)
       --exit-with-host        on quit, exit with the host process's exit status

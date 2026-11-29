@@ -526,12 +526,13 @@ export class Controller {
 
   // A viewer says how big its screen is just after signing in ('view'). Starting the picture before that meant the
   // first frame was the preset's full size (2560 pixels across, the biggest frame of the session, on a link nobody
-  // knows yet), and a new start at the viewer's size a moment later. So wait for it, but not for long: a viewer that
-  // doesn't send one (an older page) gets the full size after FIRST_VIEW_WAIT_MS.
+  // knows yet), and a new start at the viewer's size a moment later. So wait for it, but not for long: only a viewer that
+  // says it will (view: 1 in its answer) is waited for, and for no more than FIRST_VIEW_WAIT_MS; an older page
+  // gets its picture at once.
   _firstCapture(session) {
     clearTimeout(this.firstCaptureTimer);
     this.firstCaptureTimer = null;
-    if (session.viewEdge != null) return this._sendCapture(session);
+    if (session.viewEdge != null || !session.viewSoon) return this._sendCapture(session);
     this.firstCaptureTimer = setTimeout(() => {
       this.firstCaptureTimer = null;
       if (session === this.leader) this._sendCapture(session);

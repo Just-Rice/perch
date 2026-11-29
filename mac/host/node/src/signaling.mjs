@@ -227,6 +227,8 @@ export class Signaling {
       this.log?.info(`answer ${msg.sid.slice(0, 6)}: over the Worker relay (${reason}; viewer addresses: host ${n('host')}, ` +
         `STUN ${n('srflx')}, TURN ${n('relay')})`);
     }
+    // A newer viewer reports its screen size as soon as it is signed in; only then does the first picture wait for it.
+    entry.session.viewSoon = msg.view === 1;
     try {
       if (relay) await entry.session.answerRelay(msg.ws, (keys, text) => this.hub.relayPeer(entry.session, keys, text));
       else await entry.session.answer(msg.sdp);

@@ -207,8 +207,9 @@ export class Connection {
         await this._answerRelay();
       }
     }
-    await this.rdv.send(topic, key, this.via === 'relay' ? { t: 'answer', sid: this.sid, ws: this.answerSdp, ...(this.relayWhy ? { why: this.relayWhy } : {}) }
-      : { t: 'answer', sid: this.sid, sdp: this.answerSdp });
+    // view: 1 says this page reports its screen size the moment it is signed in, so the first picture may wait for it.
+    await this.rdv.send(topic, key, this.via === 'relay' ? { t: 'answer', sid: this.sid, ws: this.answerSdp, view: 1, ...(this.relayWhy ? { why: this.relayWhy } : {}) }
+      : { t: 'answer', sid: this.sid, sdp: this.answerSdp, view: 1 });
     if (this.via === 'relay') this._openRelaySocket();
 
     this.onStage('checking');

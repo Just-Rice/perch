@@ -64,10 +64,11 @@ export class SoftViewer {
   }
 
   // Rendezvous and WebRTC up to the Mac's `hi`. Throws Refused when the Mac refuses the hello.
+  // `answerExtra`: more for the answer ({view: 1}: this viewer reports its screen size at once, as the website does).
   // `extra`: more for the hello (a backup sign-in's first message). `onOffer(first)`: may look at the offer before
   // connecting; false cancels (as the website does after a wrong password) and open() resolves to null.
   async open({ route, hostId, sigKey, macName, pairId, guestId, guestSecret, pv = PROTO, tamper = {}, timeoutMs = 15000, rawHello = null,
-    extra = {}, onOffer = null }) {
+    extra = {}, answerExtra = {}, onOffer = null }) {
     this.route = route;
     const topic = route === 'backup' ? await nameTopic(macName) : route === 'guest' ? await guestTopic(guestId) : await hostTopic(hostId);
     const key = route === 'backup' ? await nameEnvelopeKey(macName) : route === 'guest' ? await guestEnvelopeKey(guestSecret)
@@ -107,7 +108,7 @@ export class SoftViewer {
     await this.pc.setLocalDescription(await this.pc.createAnswer());
     await waitForGathering(this.pc, 3000);
     this.answerSdp = this.pc.localDescription.sdp;
-    await this.rv.send(topic, key, { t: 'answer', sid: this.sid, sdp: tamper.answer ? tamper.answer(this.answerSdp) : this.answerSdp });
+    await this.rv.send(topic, key, { t: 'answer', sid: this.sid, sdp: tamper.answer ? tamper.answer(this.answerSdp) : this.answerSdp, ...answerExtra });
     this.hi = await this.next(['hi'], timeoutMs);
     this.rv.close();
     this.rv = null;

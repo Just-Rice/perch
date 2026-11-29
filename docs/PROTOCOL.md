@@ -66,7 +66,9 @@ Messages (all carry `sid`, a random 16-byte base64url session id chosen by the v
    complete offer (ICE gathering finished, no trickle); `iceServers` the owner's relay logins, if a relay is set up
    (see Relay). Or `{t:"refuse", sid, reason, retryAfter?, pv, minPv, hv}` where reason is
    `version | busy | paused | locked-out | backup-off | not-set-up | rate`.
-3. viewer → topic: `{t:"answer", sid, sdp}` — the complete answer (ICE gathering finished or 3 s passed).
+3. viewer → topic: `{t:"answer", sid, sdp, view?}` — the answer, sent when ICE gathering finishes, 50 ms after the
+   first STUN (or, on the relay, TURN) address, or after 3 s. `view: 1`: this viewer sends `{t:"view", edge}` as soon
+   as it is signed in, so the first picture waits for it (up to 400 ms); an older viewer's starts at once.
 
 The viewer refuses a Mac whose `pv < MIN_PEER_PROTO` ("Update Perch on your Mac"); the Mac refuses a viewer whose
 `pv < minPv` ("version"), and the page then tells the user to reload. The Mac rate-limits hellos (20 a minute) and
@@ -316,8 +318,7 @@ that level) and what is sent (0–1.5, soft-limited). Saved as the `macSpeakers`
 `status` carry `levels: {speakers, stream, speakersAvailable}` (`speakersAvailable`: the Mac has the tap, macOS
 14.2+), and Macs that understand it list `levels` in the offer's `caps`.
 
-viewer → Mac: `{t:"quality", preset}` (`smooth | balanced | sharp | fast`; `fast` is 60 frames a second, offered by
-Macs with `fps60` in the offer's `caps`), `{t:"display", id}`, `{t:"keyframe"}`, `{t:"view", edge}` (the longest edge
+viewer → Mac: `{t:"quality", preset}` (`smooth | balanced | sharp`; `fast`, the old name of `smooth`, is still accepted), `{t:"display", id}`, `{t:"keyframe"}`, `{t:"view", edge}` (the longest edge
 of the picture on the viewer's screen in device pixels, for Macs with `view` in `caps`: the Mac never sends a bigger
 picture than that), `{t:"ping", n, ts}`, `{t:"bye"}`.
 

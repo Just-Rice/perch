@@ -84,9 +84,9 @@ async function pairedHost(t, opts = {}) {
 }
 
 // Opens a passkey session and signs in. Returns {v, end}.
-async function passkey(t, ctx, { label = 'Passkey viewer', code, overrides, beforeCode, authn = ctx.authn, high = false } = {}) {
+async function passkey(t, ctx, { label = 'Passkey viewer', code, overrides, beforeCode, authn = ctx.authn, high = false, answerExtra } = {}) {
   const v = viewer(t, { authenticator: authn, label, high });
-  await v.open({ route: 'passkey', hostId: ctx.hostId, sigKey: ctx.sigKey });
+  await v.open({ route: 'passkey', hostId: ctx.hostId, sigKey: ctx.sigKey, answerExtra });
   const end = await v.signInPasskey({ credentialId: ctx.credentialId, code: code ?? (() => ctx.app.freshCode()), overrides, beforeCode });
   return { v, end };
 }
@@ -1010,7 +1010,7 @@ test('the picture is no bigger than the viewer\'s screen, and capture keeps the 
   const signIn = app.commands.length;
   const { v, end } = await passkey(t, ctx);
   assert.equal(end.t, 'ready');
-  // This viewer never says how big its screen is, so the picture starts at full size once the Mac stops waiting.
+  // This viewer never said it would report its screen size (an older page), so the picture starts at full size at once.
   const first = await app.waitForCommand(c => c.c === 'capture' && c.on, { since: signIn });
   assert.deepEqual([first.maxEdge, first.fps, first.kbps], [QUALITY.balanced.maxEdge, 30, QUALITY.balanced.kbps]);
   assert.equal(first.maxQp, undefined, 'only Sharp caps the encoder');
@@ -1029,6 +1029,19 @@ test('the picture is no bigger than the viewer\'s screen, and capture keeps the 
     'Smooth\'s old name still works: 60 frames a second, still phone-sized');
   assert.equal(app.commands.slice(since).filter(c => c.c === 'capture').length, 1);
   assert.ok(v.firstReply.caps.includes('fps60') && v.firstReply.caps.includes('view'));
+});
+
+test('a viewer that says it reports its screen size at once gets its first picture at that size', async (t) => {
+  const ctx = await pairedHost(t);
+  const { app } = ctx;
+  const signIn = app.commands.length;
+  const { v, end } = await passkey(t, ctx, { answerExtra: { view: 1 } });
+  assert.equal(end.t, 'ready');
+  v.send({ t: 'view', edge: 1170 });
+  const first = await app.waitForCommand(c => c.c === 'capture' && c.on, { since: signIn });
+  assert.equal(first.maxEdge, 1280, 'no full-size picture first');
+  await sleep(500);
+  assert.equal(app.commands.slice(signIn).filter(c => c.c === 'capture' && c.on).length, 1, 'and no second start');
 });
 
 test('an added site: pairing and signing in there work; removing the site removes its devices', async (t) => {

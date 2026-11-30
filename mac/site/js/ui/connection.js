@@ -30,6 +30,10 @@ export const OFFER_TIMEOUT_MS = 15000; // the Mac answers a hello in well under 
 const BROKER_GRACE_MS = 2500;          // wait this long for the other message services before saying hello
 const GATHER_MAX_MS = 3000;            // send the answer after this even if ICE gathering hasn't finished
 const GATHER_RELAY_MAX_MS = 6000;      // ...longer when the Mac sent a relay: reaching it over port 443 can be slow
+// Gathering "complete" waits for the slowest server's answer, but the answer only needs a way in from the internet:
+// sent this long after the first one turns up (a relay address when the Mac sent a relay, else this device's public
+// address). Measured: public addresses in 15–55 ms, "complete" at 120–140 ms, and all of 3 s where a server is slow.
+const GATHER_ENOUGH_GRACE_MS = 50;
 const HI_TIMEOUT_MS = 20000;           // from answer sent to the Mac's hi on the control channel
 const LOST_AFTER_MS = 8000;            // "disconnected" this long counts as lost
 const POINTER_BACKLOG = 64 * 1024;     // drop pointer moves while this much is still waiting to go out
@@ -203,8 +207,9 @@ export class Connection {
         await this._answerRelay();
       }
     }
-    await this.rdv.send(topic, key, this.via === 'relay' ? { t: 'answer', sid: this.sid, ws: this.answerSdp, ...(this.relayWhy ? { why: this.relayWhy } : {}) }
-      : { t: 'answer', sid: this.sid, sdp: this.answerSdp });
+    // view: 1 says this page reports its screen size the moment it is signed in, so the first picture may wait for it.
+    await this.rdv.send(topic, key, this.via === 'relay' ? { t: 'answer', sid: this.sid, ws: this.answerSdp, view: 1, ...(this.relayWhy ? { why: this.relayWhy } : {}) }
+      : { t: 'answer', sid: this.sid, sdp: this.answerSdp, view: 1 });
     if (this.via === 'relay') this._openRelaySocket();
 
     this.onStage('checking');
@@ -352,10 +357,15 @@ export class Connection {
     this._check();
     // No trickle ICE: the answer has to carry every candidate, so wait for gathering (but never too long).
     if (pc.iceGatheringState !== 'complete') {
+      const relayed = hasRelay(this.relayServers);
       await new Promise(resolve => {
-        const t = setTimeout(resolve, hasRelay(this.relayServers) ? GATHER_RELAY_MAX_MS : GATHER_MAX_MS);
-        pc.addEventListener('icegatheringstatechange', () => {
-          if (pc.iceGatheringState === 'complete') { clearTimeout(t); resolve(); }
+        let grace = null;
+        const done = () => { clearTimeout(t); clearTimeout(grace); resolve(); };
+        const t = setTimeout(done, relayed ? GATHER_RELAY_MAX_MS : GATHER_MAX_MS);
+        pc.addEventListener('icegatheringstatechange', () => { if (pc.iceGatheringState === 'complete') done(); });
+        pc.addEventListener('icecandidate', ev => {
+          const type = ev.candidate?.type ?? /typ (\w+)/.exec(ev.candidate?.candidate ?? '')?.[1];
+          if (grace === null && type === (relayed ? 'relay' : 'srflx')) grace = setTimeout(done, GATHER_ENOUGH_GRACE_MS);
         });
       });
     }

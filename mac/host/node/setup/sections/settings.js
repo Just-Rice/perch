@@ -114,7 +114,9 @@ export function settings(ctx) {
     }
     if (!pending.has('micOutput')) micOutput.value = chosen;
     if (!pending.has('quality')) {
-      for (const r of document.querySelectorAll('#setQuality input[type=radio]')) r.checked = r.value === s.quality;
+      // "fast" is Smooth's old name, which a setting saved before may still have.
+      const q = s.quality === 'fast' ? 'smooth' : s.quality;
+      for (const r of document.querySelectorAll('#setQuality input[type=radio]')) r.checked = r.value === q;
     }
     // macOS can hold a login item back until it's approved in System Settings.
     const needsApproval = s.loginItem === true && /approval/i.test(st.loginItem?.status ?? '');

@@ -7,7 +7,7 @@
 import { randomBytes } from 'node:crypto';
 import { bindingHash, bindProof, quickChallenge, sdpFingerprint } from '../../../site/js/shared/bind.js';
 import { toB64url, fromB64url, equalBytes } from '../../../site/js/shared/bytes.js';
-import { PROTO, AUTH_TIMEOUT_MS, QUALITY } from '../../../site/js/shared/proto.js';
+import { PROTO, AUTH_TIMEOUT_MS, QUALITY, EDGE_NEEDS_KBPS } from '../../../site/js/shared/proto.js';
 import { AuthError } from './auth.mjs';
 import { MediaSender, ResolutionGovernor, FpsGovernor, ladderAtLeast } from './media.mjs';
 import { readAnswer, sessionKeys } from '../../../site/js/shared/wsrelay.js';
@@ -492,11 +492,15 @@ export class Session {
 
   _presetRates() {
     const p = this._preset();
-    this.governor.setFps(p.fps);
-    // Over the relay Worker every frame goes through one TCP connection by way of Cloudflare: stepping up to 60 frames
-    // a second there only fills it faster (it did, just before a frozen picture). A preset that asks for 60 outright
-    // (Fast) still gets it.
-    this.fpsGovernor.set(p.fps, this.transport === 'relay' ? p.fps : (p.maxFps ?? p.fps));
+    // Over the relay Worker every frame goes through one TCP connection by way of Cloudflare, and every frame counts
+    // against the Worker's free daily allowance: 60 frames a second there only fills it faster (it did, just before a
+    // frozen picture) and halves the hours a day it lasts. 30 there, whatever the preset.
+    const relay = this.transport === 'relay';
+    const min = relay ? Math.min(p.fps, 30) : p.fps;
+    this.governor.setFps(min);
+    this.fpsGovernor.set(min, relay ? min : (p.maxFps ?? p.fps), {
+      targetKbps: this.media?.bitrate.target ?? p.kbps, need30: EDGE_NEEDS_KBPS[this.captureEdge()] ?? 0,
+    });
   }
 
   _watchIdle() {
@@ -540,8 +544,11 @@ export class Session {
         // How big the picture is on the viewer's screen: no point sending more pixels than that.
         if (!Number.isFinite(msg.edge)) return;
         const before = this.captureEdge();
+        const first = this.viewEdge == null;
         this.viewEdge = Math.min(8192, Math.max(320, Math.round(msg.edge)));
-        if (this.captureEdge() !== before) this.hub.captureChanged(this);
+        this.log?.debug(`view: ${this.viewEdge} pixels${first ? ' (first)' : ''}`);
+        // The first one is what the Mac waits for before starting the picture (controller.mjs, FIRST_VIEW_WAIT_MS).
+        if (first || this.captureEdge() !== before) this.hub.captureChanged(this);
         return;
       }
       case 'display':

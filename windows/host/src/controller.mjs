@@ -19,6 +19,9 @@ import { silentLog } from './log.mjs';
 // Where a relay (core/relay, shared with Perch) serves Roost's sign-in page: Perch's website is at its root.
 const RELAY_SITE_PATH = '/windows/connect';
 
+// How long the first picture waits for the viewer to say how big its screen is (see _firstCapture).
+export const FIRST_VIEW_WAIT_MS = 400;
+
 const ACTIVITY_SHOWN = 50;
 const ECHO_KEEP = 500;
 const BYE_TEXT = {
@@ -388,7 +391,8 @@ export class Controller {
         return;
       case 'input-echo':
         if (this.config.test) {
-          this.inputEcho.push(ev.ev);
+          // `at` (when the app got it, wall-clock ms) rides along for a latency bench.
+          this.inputEcho.push(Number.isFinite(ev.at) ? { ...ev.ev, at: ev.at } : ev.ev);
           if (this.inputEcho.length > ECHO_KEEP) this.inputEcho.splice(0, this.inputEcho.length - ECHO_KEEP);
         }
         return;
@@ -475,7 +479,7 @@ export class Controller {
 
   createSession(hello) {
     const peer = new HostPeer({ iceServers: this.config.iceServers, iceLoopback: this.config.iceLoopback,
-      dtlsKeys: this.store.dtlsKeys, log: this.log.child('rtc') });
+      dtlsKeys: this.store.dtlsKeys, log: this.log.child('rtc'), netem: this.config.netem });
     const session = new Session({
       sid: hello.sid, route: hello.route, label: hello.label, peer, auth: this.auth, store: this.store, hub: this,
       log: this.log.child(`session ${hello.sid.slice(0, 6)}`), now: this.now, authTimeoutMs: this.authTimeoutMs,
@@ -495,6 +499,7 @@ export class Controller {
   }
 
   _sendCapture(session) {
+    session.log?.debug?.('capture asked for');
     const preset = QUALITY[session.quality] ?? QUALITY[DEFAULT_QUALITY];
     // Detail first (Sharp): the encoder drops frames rather than go coarser than this. An older app ignores it.
     const maxQp = session.captureMaxQp?.() ?? preset.maxQp;
@@ -565,7 +570,7 @@ export class Controller {
     session.quality = quality;
     session.display = display.id;
     this.app.command('session', { active: true, viewer: session.label, route: session.route, curtain: this._curtain() });
-    this._sendCapture(session);
+    this._firstCapture(session);
     this._changed();
     return {
       display: { id: display.id, width: display.width, height: display.height },
@@ -579,8 +584,27 @@ export class Controller {
   // Whoever sets the picture's size and bitrate: the owner's own viewer, or else the first guest.
   get leader() { return this.active ?? this.guests.values().next().value ?? null; }
 
+  // A viewer says how big its screen is just after signing in ('view'). Starting the picture before that meant the
+  // first frame was the preset's full size (2560 pixels across, the biggest frame of the session, on a link nobody
+  // knows yet), and a new start at the viewer's size a moment later. So wait for it, but not for long: only a viewer that
+  // says it will (view: 1 in its answer) is waited for, and for no more than FIRST_VIEW_WAIT_MS; an older page
+  // gets its picture at once.
+  _firstCapture(session) {
+    clearTimeout(this.firstCaptureTimer);
+    this.firstCaptureTimer = null;
+    if (session.viewEdge != null || !session.viewSoon) return this._sendCapture(session);
+    this.firstCaptureTimer = setTimeout(() => {
+      this.firstCaptureTimer = null;
+      if (session === this.leader) this._sendCapture(session);
+    }, FIRST_VIEW_WAIT_MS);
+    this.firstCaptureTimer.unref?.();
+  }
+
   captureChanged(session) {
-    if (session === this.leader) this._sendCapture(session);
+    if (session !== this.leader) return;
+    clearTimeout(this.firstCaptureTimer);
+    this.firstCaptureTimer = null;
+    this._sendCapture(session);
   }
 
   // Any viewer may need a fresh picture to start from (a guest joining, a lost packet).

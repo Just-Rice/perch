@@ -92,7 +92,8 @@ final class InputHandler: @unchecked Sendable {
 
     private func perform(_ plan: [PlannedEvent], for msg: [String: Any]) {
         if echo {
-            onEcho?(["e": "input-echo", "ev": msg, "out": plan.map(\.json)])
+            // `at`: when it would have been posted (wall-clock ms), so a test can time the trip from the browser.
+            onEcho?(["e": "input-echo", "ev": msg, "out": plan.map(\.json), "at": Int64(Date().timeIntervalSince1970 * 1000)])
             return
         }
         guard !plan.isEmpty, let poster else { return }

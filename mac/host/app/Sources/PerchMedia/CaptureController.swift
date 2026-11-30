@@ -169,7 +169,11 @@ final class CaptureSession: @unchecked Sendable {
         encoder = try H264Encoder(width: width, height: height, fps: request.fps, bitsPerSecond: request.kbps * 1000, high: request.high,
                                   maxQP: request.maxQP)
         shownProfile = Self.name(encoder)
-        encoder.warmUp(ptsMicros: hostMicros())
+        // The encoder's slow first frame (~220 ms) is paid on the video queue while ScreenCaptureKit starts, not
+        // before it: the first real picture arrives on that same queue, so it is encoded right after, by a warm
+        // encoder, and starting a session no longer costs the two one after the other.
+        let e = encoder
+        videoQueue.async { e.warmUp(ptsMicros: hostMicros()) }
         wire(encoder)
     }
 

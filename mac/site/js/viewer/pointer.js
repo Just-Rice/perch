@@ -7,6 +7,9 @@ import { TouchGestures } from './touch.js';
 import { ClickCounter } from './clicks.js';
 import { SwipeDetector } from './shortcuts.js';
 
+// Moves closer together than this are batched to one per screen refresh (a 1000 Hz mouse would send 1000 a second).
+const MOVE_GAP_MS = 8;
+
 // The last 2 page pixels at each side of the picture are the Mac's very edge (see coords.js).
 const EDGE_PX = 2;
 
@@ -202,9 +205,17 @@ export class PointerInput {
     this._schedule();
   }
 
-  // Moves go out at most once per screen refresh: the newest position replaces any not yet sent.
+  // A move goes out at once unless one went out in the last few milliseconds; then the newest position waits for the
+  // next screen refresh, replacing any not yet sent. Waiting for the refresh every time added up to 16 ms to every
+  // move (7 ms median), and moves are what make the pointer feel attached to the hand.
   _queueMove(x, y) {
     this.pendingMove = { t: 'm', x, y };
+    const now = performance.now();
+    if (!this.frame && now - (this.movedAt ?? -Infinity) >= MOVE_GAP_MS) {
+      this.movedAt = now;
+      this._flushMove();
+      return;
+    }
     this._schedule();
   }
 
@@ -220,6 +231,7 @@ export class PointerInput {
 
   _flushMove() {
     if (!this.pendingMove) return;
+    this.movedAt = performance.now();
     this.session.sendPointer(this.pendingMove);
     this.pendingMove = null;
   }

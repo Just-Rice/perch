@@ -7,16 +7,21 @@ import ScreenCaptureKit
 import VideoToolbox
 
 enum CurtainCheck {
+    /// What the check's task found, read on the main thread once it has finished (Swift 5.9 refuses a captured var).
+    private final class Tally: @unchecked Sendable {
+        var failures = 0
+        var finished = false
+    }
+
     static func run() -> Int32 {
         let app = NSApplication.shared
         app.setActivationPolicy(.accessory)
         guard let screen = NSScreen.main else { print("FAIL no screen"); return 1 }
         let frame = NSRect(x: screen.frame.minX + 40, y: screen.frame.maxY - 40 - 160, width: 240, height: 160)
         let magenta = NSColor(srgbRed: 1, green: 0, blue: 1, alpha: 1)
-        var failures = 0
-        var finished = false
+        let tally = Tally()
         Task {
-            defer { finished = true }
+            defer { tally.finished = true }
             for (name, sharing) in [("as the curtain is made (not shared)", NSWindow.SharingType.none), ("shared normally", .readOnly)] {
                 let w = await MainActor.run { () -> NSWindow in
                     let w = Curtain.makeWindow(frame: frame, message: false, color: magenta)
@@ -29,7 +34,7 @@ enum CurtainCheck {
                     try await Task.sleep(nanoseconds: 500_000_000)
                     let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: false)
                     guard let display = content.displays.first(where: { $0.displayID == CGMainDisplayID() }) else {
-                        print("FAIL the main display isn't listed"); failures += 1; continue
+                        print("FAIL the main display isn't listed"); tally.failures += 1; continue
                     }
                     let number = await MainActor.run { CGWindowID(w.windowNumber) }
                     let mine = content.windows.filter { $0.windowID == number }
@@ -49,17 +54,17 @@ enum CurtainCheck {
                         hidden = !isMagenta(filtered, x: 160, y: 120)
                     }
                     print("\(hidden ? "PASS" : "FAIL") window \(name): in a plain capture \(visible ? "visible" : "hidden"), with the exclusion \(hidden ? "hidden" : "VISIBLE")")
-                    if !hidden { failures += 1 }
+                    if !hidden { tally.failures += 1 }
                 } catch {
                     print("FAIL \(name): \(error.localizedDescription)")
-                    failures += 1
+                    tally.failures += 1
                 }
             }
         }
-        while !finished { RunLoop.main.run(until: Date().addingTimeInterval(0.05)) }
+        while !tally.finished { RunLoop.main.run(until: Date().addingTimeInterval(0.05)) }
         RunLoop.main.run(until: Date().addingTimeInterval(0.1))
         print("lock call available: \(ScreenLock.available)")
-        return failures == 0 ? 0 : 1
+        return tally.failures == 0 ? 0 : 1
     }
 
     /// One picture through ScreenCaptureKit. macOS 14 has SCScreenshotManager; macOS 13 takes the first complete

@@ -9,8 +9,17 @@ import { fileURLToPath } from 'node:url';
 import { H264RtpPayload, RtcpRrPacket, RtcpPayloadSpecificFeedback } from 'werift';
 import { splitAnnexB, groupAccessUnits, packetizeAccessUnit, depacketize, nalType, NAL } from '../src/h264.mjs';
 import { Pacer, BitrateController, VideoClock, AudioClock, MediaSender, FLOOR_KBPS, RTP_MTU, LOSS_MIN_PACKETS,
-  CEILING_MEMORY_MS, LINK_SLOW_AFTER_MS, LINK_GOOD_AFTER_MS } from '../src/media.mjs';
+  CEILING_MEMORY_MS, LINK_SLOW_AFTER_MS, LINK_GOOD_AFTER_MS, QUEUE_FULL_MS, rttOf, absSendTime, PLAYOUT_DELAY_URI,
+  ABS_SEND_TIME_URI } from '../src/media.mjs';
+import { ntpNow } from '../src/rtc.mjs';
 import { QUALITY } from '../../site/js/shared/proto.js';
+
+// Fixed presets for the bitrate tests, so their arithmetic doesn't follow every retuning of the real ones (proto.js).
+const P = {
+  smooth: { maxEdge: 1280, fps: 30, maxFps: 60, kbps: 2500, maxKbps: 6000 },
+  balanced: { maxEdge: 1920, fps: 30, maxFps: 60, kbps: 5000, maxKbps: 14000 },
+  sharp: { maxEdge: 2880, fps: 30, maxFps: 30, kbps: 10000, maxKbps: 30000, holdSize: true, maxQp: 30 },
+};
 
 const FIXTURES = join(dirname(fileURLToPath(import.meta.url)), 'fixtures');
 const clip = () => groupAccessUnits(splitAnnexB(readFileSync(join(FIXTURES, 'clip.h264'))));
@@ -160,7 +169,7 @@ test('pacer: when far behind it drops what is queued and asks for a keyframe', (
 test('bitrate: backs off on loss and on REMB, creeps up when clean, stays within the floor and the ceiling', () => {
   const clock = fakeClock();
   const targets = [];
-  const b = new BitrateController({ preset: QUALITY.balanced, now: clock.now, onTarget: k => targets.push(k) });
+  const b = new BitrateController({ preset: P.balanced, now: clock.now, onTarget: k => targets.push(k) });
   assert.equal(b.target, 5000);
   assert.equal(b.link, 'good');
   clock.tick(1000);
@@ -175,30 +184,33 @@ test('bitrate: backs off on loss and on REMB, creeps up when clean, stays within
   for (let i = 0; i < 40; i++) { clock.tick(10000); b.onReport({ fractionLost: 0.5 }); }
   assert.equal(b.target, FLOOR_KBPS);
   for (let i = 0; i < 200; i++) { clock.tick(1500); b.onReport({ fractionLost: 0, rtt: 0.03 }); }
-  assert.equal(b.target, QUALITY.balanced.maxKbps, 'never above the preset ceiling');
+  assert.equal(b.target, P.balanced.maxKbps, 'never above the preset ceiling');
   assert.equal(b.link, 'good');
-  // The browser says it can only take 2 Mbps: followed down, but by at most half at a time, once a second.
+  // The browser says it can only take 2 Mbps, and a little loss backs it up: followed down, but by at most half at a
+  // time, once a second.
   clock.tick(1000);
+  b.onReport({ fractionLost: 0.05, rtt: 0.03 });
   b.onRemb(2_000_000);
-  assert.equal(b.target, QUALITY.balanced.maxKbps / 2, 'one estimate halves the target at most');
+  assert.equal(b.target, P.balanced.maxKbps / 2, 'one estimate halves the target at most');
   clock.tick(500);
   b.onRemb(2_000_000);
-  assert.equal(b.target, QUALITY.balanced.maxKbps / 2, 'and not twice within a second');
+  assert.equal(b.target, P.balanced.maxKbps / 2, 'and not twice within a second');
   for (let i = 0; i < 3; i++) { clock.tick(1000); b.onRemb(2_000_000); }
   assert.equal(b.target, 1800, 'repeated estimates still get all the way down');
-  // ... and while the browser keeps saying so (REMB comes about once a second), growth stops at its estimate.
-  for (let i = 0; i < 10; i++) { clock.tick(3000); b.onRemb(2_000_000); b.onReport({ fractionLost: 0 }); }
-  assert.equal(b.target, 2000, 'grows up to the estimate and no further');
+  // With nothing else saying the link is full (no queue building, no loss) the estimate stops counting a few seconds
+  // after the last cut, and the target grows past it: on a phone's Wi-Fi the estimate falls on jitter alone.
+  for (let i = 0; i < 10; i++) { clock.tick(3000); b.onRemb(2_000_000); b.onReport({ fractionLost: 0, rtt: 0.03 }); }
+  assert.ok(b.target > 2500, `grows past an estimate nothing backs up: ${b.target}`);
   // REMB in the first two seconds of a preset is ignored (the browser's estimate starts low).
-  b.setPreset(QUALITY.smooth);
+  b.setPreset(P.smooth);
   b.onRemb(100_000);
-  assert.equal(b.target, QUALITY.smooth.kbps);
+  assert.equal(b.target, P.smooth.kbps);
 });
 
 test('bitrate: a low estimate after a still screen is not believed, and a real cut recovers quickly', () => {
   const clock = fakeClock();
   let sent = 5000;
-  const b = new BitrateController({ preset: QUALITY.balanced, now: clock.now, sentKbps: () => sent });
+  const b = new BitrateController({ preset: P.balanced, now: clock.now, sentKbps: () => sent });
   clock.tick(5000);
   // The screen has been still: 200 kbit/s going out, so the browser's estimate has sunk to about 1.5 times that.
   sent = 200;
@@ -211,14 +223,15 @@ test('bitrate: a low estimate after a still screen is not believed, and a real c
   // the link, so it is not believed either.
   b.onRemb(170_000);
   assert.equal(b.target, 5000, 'a blip on a still screen does not floor the bitrate');
-  // Busy again, and now the browser really is getting too much: followed down.
+  // Busy again, and now the browser really is getting too much (a little loss backs it up): followed down.
   sent = 5000;
   clock.tick(1100);
+  b.onReport({ fractionLost: 0.05 });
   b.onRemb(3_000_000);
   assert.equal(b.target, 2700);
   // The link is fine after all: back to the preset's bitrate within a few seconds, not half a minute.
   let steps = 0;
-  while (b.target < QUALITY.balanced.kbps && steps < 60) {
+  while (b.target < P.balanced.kbps && steps < 60) {
     clock.tick(1100);
     sent = b.target * 0.95;
     b.onRemb(sent * 1500);
@@ -230,7 +243,7 @@ test('bitrate: a low estimate after a still screen is not believed, and a real c
 
 test('bitrate: a blip is not a slow connection; the note comes and goes only after a few seconds', () => {
   const clock = fakeClock();
-  const b = new BitrateController({ preset: QUALITY.balanced, now: clock.now });
+  const b = new BitrateController({ preset: P.balanced, now: clock.now });
   // Wi-Fi hiccups: a burst of loss every ten seconds, clean in between. The numbers flick to "slow" each time, but
   // never stay there long enough to tell the viewer the connection is slow.
   for (let i = 0; i < 10; i++) {
@@ -244,7 +257,7 @@ test('bitrate: a blip is not a slow connection; the note comes and goes only aft
     }
   }
   // Really slow: losing steadily. Said once it has lasted LINK_SLOW_AFTER_MS.
-  const c = new BitrateController({ preset: QUALITY.balanced, now: clock.now });
+  const c = new BitrateController({ preset: P.balanced, now: clock.now });
   let slowAt = null;
   const from = clock.now();
   for (let i = 0; i < 20 && slowAt === null; i++) {
@@ -267,17 +280,18 @@ test('bitrate: a blip is not a slow connection; the note comes and goes only aft
 test('bitrate: near where the link last ran out it creeps instead of leaping, and a quiet screen never probes', () => {
   const clock = fakeClock();
   let sent = 10000;
-  const b = new BitrateController({ preset: QUALITY.sharp, now: clock.now, sentKbps: () => sent });
+  const b = new BitrateController({ preset: P.sharp, now: clock.now, sentKbps: () => sent });
   clock.tick(5000);
-  // Busy at 10 Mbit/s and losing 40%: the link ran out at 10 Mbit/s.
+  // Busy at 10 Mbit/s and losing 40%: the link ran out at 10 Mbit/s, and only 6 got through. The cut goes to what got
+  // through (and a little less), not a fixed step.
   b.onReport({ fractionLost: 0.4 });
-  assert.equal(b.target, 8000);
-  assert.equal(b.ceiling, 10000);
+  assert.equal(b.target, 5700);
+  assert.equal(b.ceiling, 6000, 'where it ran out: what got through, not what was sent into it');
   // Loss reported again a moment later is the same burst: not cut twice.
   clock.tick(100);
   b.onReport({ fractionLost: 0.4 });
-  assert.equal(b.target, 8000, 'one cut per round trip');
-  // Clean again: quickly back to 85% of the ceiling, then only 3% a second.
+  assert.equal(b.target, 5700, 'one cut per round trip');
+  // Clean again: already above 85% of where it ran out, so only 3% a second.
   const seen = [];
   for (let i = 0; i < 6; i++) {
     clock.tick(2100);
@@ -285,31 +299,122 @@ test('bitrate: near where the link last ran out it creeps instead of leaping, an
     b.onReport({ fractionLost: 0 });
     seen.push(b.target);
   }
-  assert.equal(seen[0], 8500, 'back to 85% of where it ran out, no further in one go');
-  for (let i = 1; i < seen.length; i++) assert.ok(seen[i] <= Math.ceil(seen[i - 1] * 1.03), `step ${i}: ${seen[i - 1]} → ${seen[i]}`);
-  // Half a minute later the ceiling is forgotten and normal probing resumes.
-  clock.tick(40000);
+  assert.ok(seen[0] > 5700, 'it does creep up');
+  for (let i = 0; i < seen.length; i++) {
+    const prev = i ? seen[i - 1] : 5700;
+    assert.ok(seen[i] <= Math.ceil(prev * 1.03), `step ${i}: ${prev} → ${seen[i]}`);
+  }
+  // Well below where it ran out (a deeper cut): back to 85% of it quickly.
+  const d = new BitrateController({ preset: P.sharp, now: clock.now, sentKbps: () => 3000 });
+  clock.tick(5000);
+  d.ceiling = 6000;
+  d.ceilingAt = clock.now();
+  d.target = 3000;
+  const ups = [];
+  for (let i = 0; i < 4; i++) { clock.tick(2100); d.onReport({ fractionLost: 0 }); ups.push(d.target); }
+  assert.deepEqual(ups, [3750, 4688, 5100, 5253], 'a quarter a step up to 85% of where it ran out, then 3%');
+  // Two minutes later the ceiling is forgotten and normal probing resumes.
+  clock.tick(CEILING_MEMORY_MS);
   sent = b.target;
   const before = b.target;
   b.onReport({ fractionLost: 0 });
   assert.ok(b.target >= Math.round(before * 1.08), `${before} → ${b.target}`);
 
   // A still screen (little going out) brings the target back to the preset's bitrate but never probes above it.
-  const q = new BitrateController({ preset: QUALITY.sharp, now: clock.now, sentKbps: () => 200 });
+  const q = new BitrateController({ preset: P.sharp, now: clock.now, sentKbps: () => 200 });
   for (let i = 0; i < 30; i++) { clock.tick(2100); q.onReport({ fractionLost: 0 }); }
-  assert.equal(q.target, QUALITY.sharp.kbps);
+  assert.equal(q.target, P.sharp.kbps);
 
-  // Switching preset keeps what was learned: Sharp right after the link ran out at 4 Mbit/s starts below that.
-  const c = new BitrateController({ preset: QUALITY.balanced, now: clock.now, sentKbps: () => 4000 });
+  // Switching preset keeps what was learned: Sharp right after the link ran out (4 Mbit/s sent, 30% of it lost, so
+  // 2.8 got through) starts below that.
+  const c = new BitrateController({ preset: P.balanced, now: clock.now, sentKbps: () => 4000 });
   clock.tick(5000);
   c.target = 4000;
   c.onReport({ fractionLost: 0.3 });
-  c.setPreset(QUALITY.sharp);
-  assert.equal(c.target, 3400, '85% of the 4 Mbit/s the link ran out at, not 10 Mbit/s');
+  c.setPreset(P.sharp);
+  assert.equal(c.target, 2380, '85% of the 2.8 Mbit/s that got through, not 10 Mbit/s');
   clock.tick(CEILING_MEMORY_MS + 1);
-  c.setPreset(QUALITY.balanced);
-  c.setPreset(QUALITY.sharp);
-  assert.equal(c.target, QUALITY.sharp.kbps, 'an old ceiling is forgotten');
+  c.setPreset(P.balanced);
+  c.setPreset(P.sharp);
+  assert.equal(c.target, P.sharp.kbps, 'an old ceiling is forgotten');
+});
+
+test('bitrate: jitter is not a full link, a queue building up is, and the cut goes to what gets through', () => {
+  const clock = fakeClock();
+  let sent = 2700;
+  const b = new BitrateController({ preset: P.smooth, now: clock.now, sentKbps: () => sent });
+  clock.tick(5000);
+  b.target = 2700;
+  // A phone on good Wi-Fi: the round trip wobbles between 10 and 45 ms, nothing is lost, and the browser's
+  // delay-based estimate keeps falling below what is sent (host.log, November 2026: 2.7 Mbit/s to 300 kbit/s and
+  // 640x400 in twelve seconds). None of that is followed.
+  const wobble = [0.01, 0.045, 0.012, 0.03, 0.011, 0.04, 0.015];
+  for (let i = 0; i < 30; i++) {
+    clock.tick(700);
+    b.onReport({ fractionLost: 0, rtt: wobble[i % wobble.length] });
+    b.onRemb(Math.round(sent * 0.85) * 1000);
+  }
+  assert.ok(b.target >= 2700, `held up on jittery Wi-Fi: ${b.target}`);
+  assert.equal(b.link, 'good');
+  // Now the link really fills: packets queue, the round trip climbing 80, then 150 ms above its usual 10 ms. Cut to
+  // 85% of what is going out at the second report in a row (one slow round trip is jitter).
+  b.target = 2700;
+  sent = 2600;
+  clock.tick(3000);
+  b.onReport({ fractionLost: 0, rtt: 0.09 });
+  assert.equal(b.target, 2700, 'one slow round trip is not a queue');
+  clock.tick(500);
+  b.onReport({ fractionLost: 0, rtt: 0.16 });
+  assert.ok(b.queueMs > QUEUE_FULL_MS);
+  assert.equal(b.target, Math.round(2600 * 0.85));
+  assert.match(b.why, /queueing/);
+  // ... and once a queue backs it up, the browser's estimate is believed too.
+  sent = 2000;
+  clock.tick(1100);
+  b.onRemb(1_200_000);
+  assert.equal(b.target, Math.round(2600 * 0.85 / 2), "followed down, by at most half at a time");
+});
+
+test('round trips come from each receiver report\'s echo of the last sender report', () => {
+  const sentAt = ntpNow(Date.UTC(2026, 10, 29, 5, 0, 0));
+  const lsr = Number((sentAt >> 16n) & 0xffffffffn);
+  // The report left the browser 20 ms after our sender report reached it, and arrives here 70 ms after we sent ours.
+  const back = ntpNow(Date.UTC(2026, 10, 29, 5, 0, 0) + 70);
+  const rtt = rttOf({ lsr, dlsr: Math.round(0.02 * 65536) }, back);
+  assert.ok(Math.abs(rtt - 0.05) < 0.001, `${rtt}`);
+  assert.equal(rttOf({ lsr: 0, dlsr: 0 }, back), null, 'no sender report echoed yet');
+  // NTP time is seconds since 1900 above and a true binary fraction below (werift's own is not: see rtc.mjs).
+  const half = ntpNow(Date.UTC(2026, 0, 1) + 500);
+  assert.equal(Number(half & 0xffffffffn), 2 ** 31);
+});
+
+test('sender: video packets ask the browser for no playout delay and carry when they left', async () => {
+  const video = fakeSender(1111);
+  video.headerExtensions = [{ id: 2, uri: 'urn:ietf:params:rtp-hdrext:sdes:mid' }, { id: 3, uri: ABS_SEND_TIME_URI }, { id: 4, uri: PLAYOUT_DELAY_URI }];
+  const m = new MediaSender({ video, quality: 'balanced' });
+  m.start();
+  const aus = clip();
+  m.pushVideo({ keyframe: true, ptsUs: 0, data: Buffer.concat(aus[0].nals.flatMap(n => [Buffer.of(0, 0, 0, 1), n])) });
+  await new Promise(r => setTimeout(r, 30));
+  assert.ok(video.sent.length > 1);
+  for (const pkt of video.sent) {
+    const ext = Object.fromEntries(pkt.header.extensions.map(e => [e.id, e.payload]));
+    assert.deepEqual([...ext[4]], [0, 0, 0], 'playout delay: no minimum, no maximum');
+    assert.equal(ext[3].length, 3);
+  }
+  // abs-send-time is 6.18 fixed-point seconds: two stamps 5 ms apart differ by 5 ms.
+  const a = absSendTime(ntpNow(1_000_000)).readUIntBE(0, 3), z = absSendTime(ntpNow(1_000_005)).readUIntBE(0, 3);
+  assert.ok(Math.abs((z - a) / 2 ** 18 * 1000 - 5) < 0.01, `${(z - a) / 2 ** 18 * 1000} ms`);
+  m.stop();
+  // A browser that agreed to neither gets plain packets.
+  const plain = fakeSender(2222);
+  plain.headerExtensions = [];
+  const n = new MediaSender({ video: plain, quality: 'balanced' });
+  n.start();
+  n.pushVideo({ keyframe: true, ptsUs: 0, data: Buffer.concat(aus[0].nals.flatMap(x => [Buffer.of(0, 0, 0, 1), x])) });
+  await new Promise(r => setTimeout(r, 30));
+  assert.ok(plain.sent.every(pkt => pkt.header.extensions.length === 0));
+  n.stop();
 });
 
 // Something shaped like werift's RTCRtpSender, for the sender tests.
@@ -367,19 +472,21 @@ test('sender: nothing before start, waits for a keyframe, throttles keyframe req
   video.rtcp({ type: RtcpRrPacket.type, reports: [{ ssrc: 9999, fractionLost: 200 }] });
   assert.equal(bitrates.length, 0);
   video.rtcp({ type: RtcpRrPacket.type, reports: [{ ssrc: 1111, fractionLost: 128 }] });
-  assert.deepEqual(bitrates, [1875]);
+  const cut = Math.round(QUALITY.smooth.kbps * 0.75); // half the 50% lost
+  assert.deepEqual(bitrates, [cut]);
   // REMB (payload-specific feedback, format 15). Nothing has been sent for seconds, so a low estimate only reflects
-  // that; with video flowing again, an estimate below what is being sent is real congestion and is obeyed (by at
-  // most half at a time).
+  // that; with video flowing again, an estimate below what is being sent, backed up by a little loss, is real
+  // congestion and is obeyed (by at most half at a time).
   t += 3000;
+  video.rtcp({ type: RtcpRrPacket.type, reports: [{ ssrc: 1111, fractionLost: 10 }] });
   video.rtcp({ type: RtcpPayloadSpecificFeedback.type, feedback: { count: 15, bitrate: 900_000n } });
-  assert.deepEqual(bitrates, [1875], 'not believed while nothing is going out');
+  assert.deepEqual(bitrates, [cut], 'not believed while nothing is going out');
   assert.equal(m.sentKbps(), 0);
   m.recent.push([t, 250_000]);
   m.recentBytes += 250_000;
   assert.equal(m.sentKbps(), 2000);
   video.rtcp({ type: RtcpPayloadSpecificFeedback.type, feedback: { count: 15, bitrate: 900_000n } });
-  assert.deepEqual(bitrates, [1875, 938]);
+  assert.deepEqual(bitrates, [cut, Math.round(Math.max(810, cut / 2))]);
 
   t += LINK_SLOW_AFTER_MS;
   const s = m.sample();

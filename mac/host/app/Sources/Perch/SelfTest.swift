@@ -30,6 +30,7 @@ enum SelfTest {
         sizing()
         syntheticPattern()
         menuModel()
+        captureStopWithoutError()
         print("selftest: \(passed) passed, \(failed) failed")
         return failed == 0 ? 0 : 1
     }
@@ -61,6 +62,26 @@ enum SelfTest {
         check("keymap has no accidental duplicates", clashes.isEmpty, clashes.joined(separator: ", "))
         check("keymap modifier kinds", KeyMap.modifier(for: 56) == .shift && KeyMap.modifier(for: 54) == .command
               && KeyMap.modifier(for: 61) == .option && KeyMap.modifier(for: 62) == .control && KeyMap.modifier(for: 0) == nil)
+    }
+
+    // MARK: capture
+
+    /// ScreenCaptureKit can end a stream with a nil error. That used to crash Perch (0.4.2, logging the error); now
+    /// it must arrive as a stand-in error, through the same Objective-C message ScreenCaptureKit sends.
+    private static func captureStopWithoutError() {
+        let cap = ScreenCapturer(videoQueue: DispatchQueue(label: "selftest.v"), audioQueue: DispatchQueue(label: "selftest.a"))
+        var got: Error?
+        var text = ""
+        // Logged straight away, as CaptureController.failed does: with 0.4.2's handler this line crashed.
+        cap.onStop = { got = $0; text = "capture stopped by the system: \($0)" }
+        let sel = NSSelectorFromString("stream:didStopWithError:")
+        check("capture: answers the stream-stopped message", cap.responds(to: sel))
+        _ = cap.perform(sel, with: nil, with: nil)
+        check("capture: a stop with no error arrives as a stand-in and can be logged",
+              (got as NSError?)?.code == -1 && text.contains("without giving a reason"), text)
+        let real = NSError(domain: "test", code: 7)
+        _ = cap.perform(sel, with: nil, with: real)
+        check("capture: a stop with an error passes it on", (got as NSError?)?.code == 7)
     }
 
     // MARK: IPC

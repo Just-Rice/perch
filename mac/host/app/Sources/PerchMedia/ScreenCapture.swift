@@ -41,6 +41,7 @@ public final class ScreenCapturer: NSObject, SCStreamOutput, SCStreamDelegate {
         self.videoQueue = videoQueue
         self.audioQueue = audioQueue
         super.init()
+        _ = Self.installStopHandler
     }
 
     /// The whole display, minus any of the given windows (the privacy curtain) that exist.
@@ -169,9 +170,25 @@ public final class ScreenCapturer: NSObject, SCStreamOutput, SCStreamDelegate {
         }
     }
 
-    public func stream(_ stream: SCStream, didStopWithError error: Error) {
-        onStop?(error)
+    /// ScreenCaptureKit sometimes ends a stream without giving any error (nil), although its header promises one.
+    /// Received as Swift's `Error`, that nil crashed Perch the moment the error was used (logged). Swift won't allow
+    /// a second method with the same Objective-C name as the delegate requirement, so this one, which takes the
+    /// error as optional, is installed under that name at runtime (`installStopHandler`), and ScreenCaptureKit calls
+    /// it instead.
+    @objc(perchStream:stoppedWithError:)
+    func streamDidStop(_ stream: SCStream?, error: NSError?) {
+        onStop?(error ?? Self.stoppedWithoutReason)
     }
+
+    private static let installStopHandler: Void = {
+        let sel = NSSelectorFromString("stream:didStopWithError:")
+        guard let m = class_getInstanceMethod(ScreenCapturer.self, #selector(streamDidStop(_:error:))) else { return }
+        class_addMethod(ScreenCapturer.self, sel, method_getImplementation(m), method_getTypeEncoding(m))
+    }()
+
+    /// What a stream that stopped without saying why is reported as.
+    public static let stoppedWithoutReason = NSError(domain: SCStreamErrorDomain, code: -1, userInfo: [
+        NSLocalizedDescriptionKey: "The screen capture stopped without giving a reason."])
 
     static func frameStatus(of sb: CMSampleBuffer) -> SCFrameStatus? {
         guard let arr = CMSampleBufferGetSampleAttachmentsArray(sb, createIfNecessary: false) as? [[SCStreamFrameInfo: Any]],

@@ -143,6 +143,55 @@ test('desktop: capturing the mouse, as games do: the Mac\u2019s pointer moves by
   await page.close();
 });
 
+test('desktop: Esc that lets go of a captured mouse goes to the Mac too, and a click captures it again', async () => {
+  const page = await openPage(stack, demoUrl());
+  await ready(page);
+  await floatingBar(page);
+  // Play the browser's part: a lock that's granted at once, and one that the browser lets go of by itself (Esc).
+  await page.eval(`(() => { const s = document.getElementById('surface'); window.__locks = 0;
+    const lock = on => { if (on) Object.defineProperty(document, 'pointerLockElement', { configurable: true, get: () => s });
+      else delete document.pointerLockElement; document.dispatchEvent(new Event('pointerlockchange')); };
+    s.requestPointerLock = async () => { window.__locks++; lock(true); };
+    document.exitPointerLock = () => lock(false);
+    window.__browserLetsGo = () => lock(false); })()`);
+  const surface = (type, extra = '') => page.eval(`document.getElementById('surface').dispatchEvent(new PointerEvent('${type}',
+    { pointerType: 'mouse', bubbles: true, cancelable: true, button: 0, clientX: 200, clientY: 200${extra} }))`);
+  const escs = list => list.filter(m => m.t === 'k' && m.c === 'Escape').map(m => m.d);
+  await page.eval(`window.__perch.viewer._capture()`);
+  await page.waitFor(`document.getElementById('viewer').classList.contains('captured')`, { what: 'captured' });
+
+  // The browser lets go (Esc): the Mac gets an Esc press, and the page offers to capture by a click from now on.
+  let n = await count(page);
+  await page.eval(`window.__browserLetsGo()`);
+  await page.waitFor(`!!document.querySelector('#banners [data-id="recapture"]')`, { what: 'the offer to capture by a click' });
+  assert.deepEqual(escs(await messages(page, n)), [true, false]);
+  await page.eval(`document.querySelector('#banners [data-id="recapture"] button.btn').click()`);
+  assert.equal(await page.eval(`document.getElementById('optCaptureClick').checked`), true);
+  assert.equal(await page.eval(`JSON.parse(localStorage.getItem('perch.prefs.v1')).captureOnClick`), true, 'remembered');
+
+  // A click on the picture captures the mouse, and that's all it does: no click on the Mac.
+  n = await count(page);
+  await surface('pointerdown', ', buttons: 1');
+  await surface('pointerup');
+  await page.waitFor(`document.getElementById('viewer').classList.contains('captured')`, { what: 'captured by the click' });
+  assert.equal(await page.eval('window.__locks'), 2);
+  await sleep(80);
+  assert.deepEqual((await messages(page, n)).filter(m => m.t === 'b'), []);
+
+  // Perch letting go itself (the toolbar button) sends nothing; nor does a browser that passed the Esc on already.
+  n = await count(page);
+  await page.eval(`document.getElementById('tbCapture').click()`);
+  await page.waitFor(`!document.getElementById('viewer').classList.contains('captured')`, { what: 'let go' });
+  await page.eval(`window.__perch.viewer._capture()`);
+  await page.eval(`(() => { window.__perch.viewer.escSeen = performance.now(); window.__browserLetsGo(); })()`);
+  await sleep(200);
+  assert.deepEqual(escs(await messages(page, n)), []);
+  assert.equal(await page.eval(`document.querySelectorAll('#banners [data-id="recapture"]').length`), 0, 'offered once');
+  await page.eval(`localStorage.removeItem('perch.prefs.v1')`);
+  assert.deepEqual(page.problems(), []);
+  await page.close();
+});
+
 test('clipboard: paste this device’s text on the Mac, copy the Mac’s text here, and the fallback box', async () => {
   const page = await openPage(stack, demoUrl());
   await ready(page);

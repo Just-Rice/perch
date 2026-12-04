@@ -21,6 +21,7 @@ const HIDE_AFTER_MS = 3500;  // the toolbar tucks itself away after this long wi
 const EDGE_ZONE_PX = 6;      // a hidden bar comes back when the mouse touches its edge (this close to it), and only then
 const EDGES = ['top', 'bottom', 'left', 'right'];
 const DOUBLE_ESC_MS = 600;   // Esc twice within this brings back a hidden pointer
+const ESC_SEEN_MS = 400;     // an Esc the page saw this recently already went to the Mac
 const PING_MS = 2000;
 const MAX_CLIP = 30000; // clipboard text, either way (the Mac has the same limit)
 const MAX_CLIP_IMAGE = 20 * 1024 * 1024; // clipboard pictures, either way (the Mac has the same limit)
@@ -90,6 +91,7 @@ export class Viewer {
       swipesOn: () => this.inputAllowed && this.prefs.get('swipe') in SWIPE_ACTIONS && this.prefs.get('swipe') !== 'off',
       mouseSpeed: () => this.prefs.get('mouseSpeed'),
       onEdge: (p, push, locked) => this._edge(p, push, locked),
+      claimDown: e => this._captureByClick(e),
     });
     this.keys = new KeyboardInput({
       surface: this.surface, softkbd: this.$('softkbd'), keysBar: this.$('keysBar'), session,
@@ -104,6 +106,7 @@ export class Viewer {
     this._on(window, 'pointerdown', () => this._retryMirror(), true);
     // Our own shortcut first, before the keys go to the Mac: Ctrl+Alt+Shift+T reaches the toolbar from the keyboard.
     this._on(window, 'keydown', e => this._ownShortcut(e), true);
+    this._on(window, 'keydown', e => { if (e.key === 'Escape') this.escSeen = performance.now(); }, true);
     this.pointer.attach();
     this.keys.attach();
     this._wireKeyboardButton();
@@ -150,7 +153,7 @@ export class Viewer {
     this.over = true;
     this._micOff();
     this._letSleep();
-    if (document.pointerLockElement === this.surface) document.exitPointerLock();
+    this._letGoOfMouse();
     this.keys?.releaseAll();
     this._clearTimers();
     this.$('endedTitle').textContent = m.title;
@@ -172,8 +175,9 @@ export class Viewer {
     this._releaseCmd();
     this.resizeObserver?.disconnect();
     cancelAnimationFrame(this.placeFrame);
-    if (document.pointerLockElement === this.surface) document.exitPointerLock();
+    this._letGoOfMouse();
     clearTimeout(this.captureNoteTimer);
+    clearTimeout(this.escTimer);
     clearTimeout(this.hideNoteTimer);
     clearTimeout(this.inviteTimer);
     this.pointer?.detach();
@@ -792,34 +796,41 @@ export class Viewer {
     on('tbFull', 'click', () => this._toggleFullscreen());
 
     // Capture the mouse, as games do: this computer's pointer disappears and the mouse moves only the Mac's.
-    const canCapture = !this.touchFirst && !this.guest && 'requestPointerLock' in this.surface;
+    const canCapture = this.canCapture = !this.touchFirst && !this.guest && 'requestPointerLock' in this.surface;
     $('tbCapture').hidden = !canCapture;
     $('captureClickWrap').hidden = !canCapture;
+    $('escToMacWrap').hidden = !canCapture;
     $('mouseSpeedWrap').hidden = !canCapture;
     const speed = $('optMouseSpeed'), speedText = () => { $('mouseSpeedValue').textContent = `${Number(speed.value).toFixed(2).replace(/0$/, '')}×`; };
     speed.value = String(this.prefs.get('mouseSpeed'));
     speedText();
     on('optMouseSpeed', 'input', () => { this.prefs.set('mouseSpeed', Number(speed.value)); speedText(); });
-    $('optCaptureClick').checked = !!this.prefs.get('captureOnClick');
+    const autoBox = $('optCaptureClick');
+    autoBox.checked = !!this.prefs.get('captureOnClick');
     on('optCaptureClick', 'change', e => this.prefs.set('captureOnClick', e.target.checked));
-    on('tbCapture', 'click', () => (this.pointer?.locked ? document.exitPointerLock() : this._capture()));
-    this._on(this.surface, 'pointerdown', e => {
-      if (canCapture && e.pointerType === 'mouse' && !this.pointer?.locked && this.prefs.get('captureOnClick') && this.inputAllowed) this._capture();
-    });
+    $('optEscToMac').checked = !!this.prefs.get('escToMac');
+    on('optEscToMac', 'change', e => this.prefs.set('escToMac', e.target.checked));
+    on('tbCapture', 'click', () => (this.pointer?.locked ? this._letGoOfMouse() : this._capture()));
     this._on(document, 'pointerlockchange', () => {
       const locked = document.pointerLockElement === this.surface;
       $('tbCapture').setAttribute('aria-pressed', String(locked));
       $('tbCapture').setAttribute('aria-label', locked ? 'Let go of the mouse' : 'Capture the mouse');
       this.root.classList.toggle('captured', locked);
+      clearTimeout(this.captureNoteTimer);
       if (locked) {
+        this.letGo = false;
         this._hideToolbar(true);
-        this.banners.show('capture', { kind: 'info', icon: 'pointer', title: 'The mouse is captured.',
-          body: 'It moves only your Mac\u2019s pointer. Press Esc to let go.', dismissible: true });
-        clearTimeout(this.captureNoteTimer);
-        this.captureNoteTimer = setTimeout(() => this.banners.hide('capture'), 4000);
-      } else {
-        this.banners.hide('capture');
+        this.banners.hide('recapture');
+        // Said once a session: capturing again after every Esc would bring it back each time.
+        if (this.captureNoted) return;
+        this.captureNoted = true;
+        this.banners.show('capture', { kind: 'info', icon: 'pointer', title: 'The mouse is captured.', body: this._captureHint(), dismissible: true });
+        this.captureNoteTimer = setTimeout(() => this.banners.hide('capture'), 5000);
+        return;
       }
+      this.banners.hide('capture');
+      if (this.letGo) this.letGo = false; // Perch let go itself (the toolbar's button, the end of the session)
+      else this._lostCapture();
     });
     this._on(document, 'pointerlockerror', () => {
       this.banners.show('capture', { kind: 'warn', icon: 'warn', title: "This browser didn't let Perch capture the mouse.",
@@ -1146,6 +1157,58 @@ export class Viewer {
     const w = this.wakeLock;
     this.wakeLock = null;
     w?.release?.().catch?.(() => {});
+  }
+
+  // The browser let go of the mouse by itself: Esc, which browsers keep for that (outside full screen), or this
+  // window lost focus. An Esc goes on to the Mac too, so it also does what it was pressed for there: leave a video's
+  // full screen, close a dialog. Most browsers keep that Esc to themselves; if this one passed it on, it went already.
+  _lostCapture() {
+    if (this.over || !this.inputAllowed) return;
+    const at = performance.now();
+    clearTimeout(this.escTimer);
+    // A moment later: focus is settled (switching apps lets go of the mouse too, and that's no Esc).
+    this.escTimer = setTimeout(() => {
+      if (this.over || this.gone || document.visibilityState !== 'visible' || !document.hasFocus()) return;
+      if (this.prefs.get('escToMac') && !((this.escSeen ?? -Infinity) >= at - ESC_SEEN_MS)) {
+        for (const m of pressMessages('Escape', 'Escape', 0)) this.session.sendInput(m);
+      }
+      if (this.prefs.get('captureOnClick')) return; // a click on the picture captures it again; nothing to say
+      // Capturing again took a trip to the toolbar each time: offer the click instead, once a session.
+      if (this.recaptureOffered) return;
+      this.recaptureOffered = true;
+      this.banners.show('recapture', { kind: 'info', icon: 'pointer', title: 'The mouse is free.',
+        body: 'Capture it again with a click on the screen, from now on?', dismissible: true,
+        action: { label: 'Yes', onClick: () => {
+          this.prefs.set('captureOnClick', true);
+          this.$('optCaptureClick').checked = true;
+          this.banners.hide('recapture');
+        } } });
+      clearTimeout(this.captureNoteTimer);
+      this.captureNoteTimer = setTimeout(() => this.banners.hide('recapture'), 8000);
+    }, 80);
+  }
+
+  // What lets go of a captured mouse, and what Esc does meanwhile.
+  _captureHint() {
+    // Full screen in Chrome and Edge: the keyboard is locked, so Esc reaches the Mac and the mouse stays captured.
+    if (this.keysLocked) return 'It moves only your Mac\u2019s pointer. Esc goes to your Mac; hold Esc to let go.';
+    const esc = this.prefs.get('escToMac') ? 'Esc lets go (and goes to your Mac too)' : 'Press Esc to let go';
+    return `It moves only your Mac\u2019s pointer. ${esc}${this.prefs.get('captureOnClick') ? '; a click captures it again.' : '.'}`;
+  }
+
+  // A click on the picture captures the mouse ("Capture the mouse automatically"). That click is only for that, as
+  // in games: it doesn't also click on the Mac (pausing the video you came back to, say). The Mac's pointer stays
+  // where it was.
+  _captureByClick(e) {
+    if (!this.canCapture || e.pointerType !== 'mouse' || this.pointer?.locked || !this.inputAllowed || !this.prefs.get('captureOnClick')) return false;
+    this._capture();
+    return true;
+  }
+
+  _letGoOfMouse() {
+    if (document.pointerLockElement !== this.surface) return;
+    this.letGo = true;
+    document.exitPointerLock();
   }
 
   async _capture() {
@@ -1672,8 +1735,9 @@ export class Viewer {
     const el = this.root;
     const req = el.requestFullscreen || el.webkitRequestFullscreen;
     Promise.resolve(req?.call(el, { navigationUI: 'hide' })).then(() => {
-      // In full screen Chrome and Edge can pass every key to the page, even ⌘W and Esc (Keyboard Lock API).
-      navigator.keyboard?.lock?.().catch(() => {});
+      // In full screen Chrome and Edge can pass every key to the page, even ⌘W and Esc (Keyboard Lock API). Then Esc
+      // no longer lets go of a captured mouse either: it goes to the Mac, and holding it down lets go.
+      navigator.keyboard?.lock?.().then(() => { this.keysLocked = !!(document.fullscreenElement || document.webkitFullscreenElement); }, () => {});
     }, () => {});
   }
 
@@ -1683,7 +1747,10 @@ export class Viewer {
     setIcon(b, full ? 'fullscreen-exit' : 'fullscreen');
     b.setAttribute('aria-label', full ? 'Leave full screen' : 'Full screen');
     b.title = full ? 'Leave full screen' : 'Full screen';
-    if (!full) navigator.keyboard?.unlock?.();
+    if (!full) {
+      navigator.keyboard?.unlock?.();
+      this.keysLocked = false;
+    }
     this.setView(this.view);
   }
 

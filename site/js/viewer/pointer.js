@@ -27,10 +27,14 @@ export class PointerInput {
   // onEdge(pos, push, locked): every mouse or pen position (0..1), for the edge flip (displays.js); `push` is how far a
   // captured mouse tried to go past the picture's edge. It may answer a new position for a captured mouse (where it
   // comes in on the display beyond). Called with null when the pointer leaves the picture.
+  // claimDown(e): true when a mouse button press is the viewer's own (it captures the mouse), so the Mac doesn't get
+  // that click, nor its release.
   constructor({ surface, video, session, view, size, enabled = () => true, onActivity = () => {}, touchpad = () => false,
-    onSwipe = () => {}, swipesOn = () => false, layout = { get: () => FIT, pan: () => {} }, mouseSpeed = () => 1, onEdge = () => null }) {
+    onSwipe = () => {}, swipesOn = () => false, layout = { get: () => FIT, pan: () => {} }, mouseSpeed = () => 1, onEdge = () => null,
+    claimDown = () => false }) {
     // mouseSpeed(): how far a captured mouse moves the Mac's pointer, 1 = as far as on this screen.
-    Object.assign(this, { surface, video, session, view, size, enabled, onActivity, touchpad, onSwipe, swipesOn, layout, mouseSpeed, onEdge });
+    Object.assign(this, { surface, video, session, view, size, enabled, onActivity, touchpad, onSwipe, swipesOn, layout, mouseSpeed, onEdge,
+      claimDown });
     this.swipe = new SwipeDetector();
     this.clicks = new ClickCounter();
     this.wheel = new WheelAccumulator();
@@ -130,6 +134,8 @@ export class PointerInput {
     if (e.button > 2) return; // back/forward buttons: nothing on the Mac to map them to
     e.preventDefault();
     this.surface.focus({ preventScroll: true });
+    // (Its release finds no button held, so nothing goes to the Mac then either.)
+    if (this.claimDown(e)) return;
     if (!this.locked) { try { this.surface.setPointerCapture(e.pointerId); } catch {} }
     const p = this.pos(e);
     const n = this.clicks.down(e.button, e.clientX, e.clientY, e.timeStamp);

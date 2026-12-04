@@ -104,11 +104,19 @@ export class Viewer {
       shortcut: id => findShortcut(id, this.customKeys),
       onPasteKey: () => this._pasteKey(),
     });
-    // ⌘V / Ctrl+V on the picture: this device's clipboard, text or picture, is pasted on the Mac.
+    // ⌘V / Ctrl+V on the picture, with the clipboard shared: whatever was copied last, on either side, is pasted.
     this._on(window, 'paste', e => this._onPaste(e), true);
-    // A copy from the Mac that couldn't be written here (this page didn't have focus) is written once it does.
-    this._on(window, 'focus', () => this._retryMirror());
+    // When this device's clipboard may have last changed: coming back to this page (from copying elsewhere, say), or
+    // a copy in one of this page's own boxes. The Mac's copies are timed as they arrive (_mirrorClip).
+    this.localCopyAt = this.macCopyAt = -Infinity;
+    const local = () => { this.localCopyAt = performance.now(); };
+    this._on(window, 'focus', local);
+    this._on(document, 'copy', local);
+    this._on(document, 'cut', local);
+    // A Mac copy that couldn't be written here is written with the next click on the page; but once the person
+    // leaves the page, this device's clipboard is theirs again: nothing old is written over it when they come back.
     this._on(window, 'pointerdown', () => this._retryMirror(), true);
+    this._on(window, 'blur', () => { this.pendingMirror = null; });
     // Our own shortcut first, before the keys go to the Mac: Ctrl+Alt+Shift+T reaches the toolbar from the keyboard.
     this._on(window, 'keydown', e => this._ownShortcut(e), true);
     this.pointer.attach();
@@ -385,7 +393,7 @@ export class Viewer {
       this.clipPasting = null;
       if (ok) {
         this.keys.pasteKey();
-        if (this.clipSentImage) this._clipNote('Pasted on your Mac.', 'paste');
+        this._clipNote('Pasted from this device.', 'paste', 1500);
       } else {
         this._clipNote('Your Mac didn\u2019t take that.', 'paste');
       }
@@ -405,9 +413,13 @@ export class Viewer {
 
   // --- the clipboard without the box: ⌘V pastes this device's clipboard, and copies on the Mac come here ---
 
-  // ⌘V on the picture. True: wait for the browser's paste event (and if none comes, the Mac pastes its own).
+  // ⌘V on the picture. False: the Mac pastes its own clipboard, as it is (formatting, files). True: wait for the
+  // browser's paste event with this device's clipboard (and if none comes, the Mac pastes its own).
+  // With the clipboard shared, the newest copy wins: a copy on the Mac since this device's clipboard last could have
+  // changed is pasted as the Mac has it. Not shared: two clipboards, and ⌘V on the Mac is always the Mac's.
   _pasteKey() {
-    if (!this.clipImg || this.guest) return false;
+    if (!this.clipImg || this.guest || !this.prefs.get('clipSync')) return false;
+    if (this.macCopyAt > this.localCopyAt) return false;
     clearTimeout(this.pasteTimer);
     this.pasteWaiting = true;
     this.pasteTimer = setTimeout(() => {
@@ -429,7 +441,10 @@ export class Viewer {
     for (const item of dt?.items ?? []) {
       if (item.kind === 'file' && item.type.startsWith('image/')) { file = item.getAsFile(); break; }
     }
-    this._pasteHere(dt?.getData('text/plain') ?? '', file);
+    const text = dt?.getData('text/plain') ?? '';
+    // Still just the Mac's last copy (it came here, and nothing new was copied since): the Mac pastes the original.
+    if (!file && text && text === this.macCopyText) { this.keys.pasteKey(); return; }
+    this._pasteHere(text, file);
   }
 
   // Puts text and/or a picture on the Mac's clipboard, then presses ⌘V there. Nothing here: the Mac pastes its own.
@@ -487,6 +502,8 @@ export class Viewer {
     const img = this._clipImageOf(m);
     const text = m.ok && typeof m.text === 'string' ? m.text : '';
     if (!img && !text) return;
+    this.macCopyAt = performance.now();
+    this.macCopyText = text || null;
     const write = async () => {
       if (typeof ClipboardItem !== 'undefined' && navigator.clipboard?.write) {
         const items = {};
@@ -499,7 +516,15 @@ export class Viewer {
     };
     const note = img ? 'Picture copied from your Mac.' : 'Copied from your Mac.';
     this.pendingMirror = null;
-    write().then(() => this._clipNote(note, 'copy', 1500), () => { this.pendingMirror = { write, note }; });
+    write().then(() => this._clipNote(note, 'copy', 1500), () => {
+      // This browser wouldn't write it now. The next click on the page tries again; this button does it for sure
+      // (or shows the text to copy by hand).
+      this.pendingMirror = { write, note };
+      this.banners.show('clip', { kind: 'info', icon: 'copy', title: 'Copied on your Mac.',
+        body: 'This browser didn\u2019t put it on this device\u2019s clipboard yet.', dismissible: true,
+        action: { label: 'Copy it here', onClick: () => { this.pendingMirror = null; this.banners.hide('clip'); this._copyFromMac(); } } });
+      clearTimeout(this.clipNoteTimer);
+    });
   }
 
   _retryMirror() {
@@ -927,9 +952,22 @@ export class Viewer {
     $('clipSyncWrap').hidden = !this.clipImg;
     $('optClipSync').checked = !!this.prefs.get('clipSync');
     if (this.clipImg && this.prefs.get('clipSync')) this.session.send({ t: 'clip-sync', on: true });
+    // Shared: one clipboard, nothing to carry across by hand (copying here happens by itself). Not shared: two, and
+    // the buttons carry things across.
+    const clipMode = () => {
+      const shared = this.clipImg && !!this.prefs.get('clipSync');
+      $('optCopy').hidden = !canClip || shared;
+      $('clipModeHelp').hidden = !this.clipImg;
+      $('clipModeHelp').textContent = shared
+        ? 'One clipboard: copy on either side, and pasting gives whatever you copied last.'
+        : 'Two clipboards: pasting on the Mac gives the Mac\u2019s own. Use the buttons below to carry things across.';
+    };
+    clipMode();
     on('optClipSync', 'change', e => {
       this.prefs.set('clipSync', e.target.checked);
       this.session.send({ t: 'clip-sync', on: e.target.checked });
+      if (!e.target.checked) this.macCopyAt = -Infinity; // nothing more comes from the Mac
+      clipMode();
     });
     on('optPaste', 'click', () => this._pasteToMac());
     on('optCopy', 'click', () => this._copyFromMac());

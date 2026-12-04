@@ -15,6 +15,7 @@ const demoUrl = (params = {}) => `${stack.base}connect.html?${new URLSearchParam
 // Messages the viewer sent since `from` (an index into the demo's list).
 const messages = (page, from = 0) => page.eval(`window.__perch.demoMessages.slice(${from})`);
 const count = page => page.eval('window.__perch.demoMessages.length');
+const PASTE_WAIT = 400; // viewer.js PASTE_WAIT_MS: how long ⌘V waits for the browser's paste event
 const without = (list, ...types) => list.filter(m => !types.includes(m.t));
 
 async function geometry(page) {
@@ -223,7 +224,11 @@ test('clipboard: paste this device’s text on the Mac, copy the Mac’s text he
   await page.waitFor(`window.__perch.demoSession.clipboard === 'just keep this' && document.getElementById('clipSheet').hidden`, { what: 'clipboard only' });
   assert.equal((await messages(page)).filter(m => m.t === 'clip-set').at(-1).paste, false);
 
-  // Copy from the Mac.
+  // Copy from the Mac: a button when the clipboard isn't shared (shared, copies come here by themselves).
+  assert.equal(await page.eval(`document.getElementById('optCopy').hidden`), true, 'shared: no button needed');
+  await page.eval(`(() => { const b = document.getElementById('optClipSync'); b.checked = false; b.dispatchEvent(new Event('change')); })()`);
+  assert.equal(await page.eval(`document.getElementById('optCopy').hidden`), false);
+  assert.match(await page.text('#clipModeHelp'), /Two clipboards/);
   await page.eval(`window.__clip.refuse = false; window.__perch.demoSession.clipboard = 'copied on the Mac — café'`);
   await menu('#optCopy');
   await page.waitFor(`window.__clip.written.length === 1`, { what: 'the Mac’s text on this device' });
@@ -236,6 +241,7 @@ test('clipboard: paste this device’s text on the Mac, copy the Mac’s text he
   assert.equal(await page.eval(`document.getElementById('clipText').value`), 'copied on the Mac — café');
   assert.deepEqual(await page.eval(`[document.getElementById('clipText').readOnly, document.getElementById('clipGo').hidden]`), [true, true]);
   await page.click('#clipClose');
+  await page.eval(`localStorage.removeItem('perch.prefs.v1')`); // sharing back on for the next tests
   assert.deepEqual(page.problems(), []);
   await page.close();
 });
@@ -281,7 +287,7 @@ test('clipboard: ⌘V pastes this device’s picture or text on the Mac, and wha
   assert.deepEqual(sent.filter(m => m.t === 'clip-set').map(m => [m.paste, m.text, m.img?.mime]), [[false, undefined, 'image/png']]);
   assert.equal(await page.eval(`atob(window.__perch.demoSession.clipboardImage).length`), 100 * 1024);
   assert.deepEqual(await keys(n), ['MetaLeft↓8', 'KeyV↓8', 'KeyV↑8', 'MetaLeft↑0'], 'pasted after the picture arrived, V never sent early');
-  await page.waitFor(`/Pasted on your Mac/.test(document.getElementById('banners').textContent)`, { what: '"Pasted on your Mac."' });
+  await page.waitFor(`/Pasted from this device/.test(document.getElementById('banners').textContent)`, { what: '"Pasted from this device."' });
 
   // Text.
   n = await count(page);
@@ -308,11 +314,32 @@ test('clipboard: ⌘V pastes this device’s picture or text on the Mac, and wha
   assert.deepEqual(await page.eval(`window.__clip.written[0]`), ['image/png', 'text/plain']);
   await page.waitFor(`/Picture copied from your Mac/.test(document.getElementById('banners').textContent)`, { what: 'the note' });
 
-  // Turned off: the Mac is told.
+  // The newest copy wins. Just copied on the Mac: ⌘V is the Mac's own paste (as copied there, formatting and all),
+  // even with something else on this device's clipboard.
+  const macOwn = async (fill, why) => {
+    const from = await count(page);
+    await page.eval(`window.__pasteKey(${fill})`);
+    // The key itself goes to the Mac (⌘ went down before it, as the real key does).
+    await page.waitFor(`window.__perch.demoMessages.slice(${from}).some(m => m.t === 'k' && m.c === 'KeyV' && !m.d && m.m === 8)`, { what: '⌘V' });
+    await sleep(PASTE_WAIT + 50);
+    assert.deepEqual((await messages(page, from)).filter(m => m.t.startsWith('clip')), [], why);
+  };
+  await macOwn(`dt => dt.setData('text/plain', 'older, on the Chromebook')`, 'the Mac copied last');
+  // Back from elsewhere (where something may have been copied): this device's clipboard counts again, unless it's
+  // still just the Mac's copy.
+  await page.eval(`window.dispatchEvent(new Event('focus'))`);
+  await macOwn(`dt => dt.setData('text/plain', 'caption')`, 'still the Mac\u2019s copy');
+  n = await count(page);
+  await page.eval(`window.__pasteKey(dt => dt.setData('text/plain', 'copied on the Chromebook since'))`);
+  await page.waitFor(`window.__perch.demoSession.clipboard === 'copied on the Chromebook since'`, { what: 'the newer copy on the Mac' });
+
+  // Turned off: the Mac is told, and ⌘V on the Mac is always the Mac's own clipboard.
   await page.eval(`window.__perch.viewer._showToolbar()`);
   await page.click('#tbMore');
   await page.click('#optClipSync');
   await page.waitFor(`window.__perch.demoSession.clipSync === false`, { what: 'sharing off' });
+  await page.eval(`window.__perch.viewer._toggleMenu(false)`);
+  await macOwn(`dt => dt.setData('text/plain', 'not shared')`, 'two clipboards');
   await page.eval(`localStorage.clear()`);
   assert.deepEqual(page.problems(), []);
   await page.close();

@@ -304,6 +304,23 @@ test('"Sign in with a passkey" on a browser that doesn\'t remember the Mac asks 
   }
 });
 
+test('a dropped connection reconnects by itself (a guest link: no sign-in to wait on)', async () => {
+  const { link } = await app.call('guestStart', 30);
+  const page = await openPage(stack, link.replace('connect.html#', `connect.html?${testParams()}#`), { name: 'guest-drop' });
+  await assertPlaying(page);
+  // The network goes: the connection is lost, as when the Wi-Fi drops.
+  await page.eval(`window.__perch.conn._shutdown({ kind: 'lost' })`);
+  await page.waitFor(`!document.getElementById('ended').hidden`, { what: 'the ended card' });
+  assert.match(await page.text('#endedAutoText'), /Reconnecting by itself/);
+  await page.waitFor(`!document.getElementById('viewer').hidden && document.getElementById('ended').hidden`,
+    { what: 'connected again', timeoutMs: 20000 });
+  await assertPlaying(page);
+  await app.call('guestStop');
+  await page.waitFor(`!document.getElementById('ended').hidden`, { what: 'the ended card' });
+  assert.equal(await page.eval(`document.getElementById('endedAuto').hidden`), true, 'ended on purpose: no countdown');
+  assert.deepEqual(page.problems(), []);
+});
+
 test('a guest link: the page watches with no sign-in, shows it is view only, and can control nothing', async () => {
   const { link } = await app.call('guestStart', 30);
   assert.match(link, /connect\.html#guest=[A-Za-z0-9_-]+$/);

@@ -111,15 +111,41 @@ export function makeCustom(code, m, label = '') {
   return { id: `c:${modLabel(m)}${code}`, name, label: name || combo, title: name ? `${name} (${combo})` : combo, code, key: c[1], m, group: 'Yours' };
 }
 
-// Saved homemade shortcuts, cleaned: anything malformed (an old or edited save) is dropped.
+// The longest text one button types.
+export const MAX_SNIPPET = 2000;
+
+// A button that types some text on the Mac (an email address, a command you use a lot), or null if there's no text.
+// Its id comes from the text, so the same text is one button.
+export function makeSnippet(text, label = '') {
+  const t = typeof text === 'string' ? text.replace(/\r\n?/g, '\n').slice(0, MAX_SNIPPET) : '';
+  if (!t.trim()) return null;
+  const name = String(label).trim().slice(0, 16);
+  const flat = t.replace(/\s+/g, ' ').trim();
+  const short = flat.length > 12 ? `${flat.slice(0, 11)}…` : flat;
+  return { id: `t:${hash(t)}`, name, label: name || short, title: `Types \u201c${flat.length > 60 ? `${flat.slice(0, 59)}…` : flat}\u201d`,
+    text: t, group: 'Yours' };
+}
+
+// What's saved for a homemade button: its keys, or its text.
+export const saveCustom = list => list.map(({ code, m, name, text }) => (text !== undefined ? { text, name } : { code, m, name }));
+
+// Saved homemade shortcuts and text buttons, cleaned: anything malformed (an old or edited save) is dropped.
 export function cleanCustom(list) {
   if (!Array.isArray(list)) return [];
   const out = [], seen = new Set();
   for (const s of list.slice(0, 40)) {
-    const c = s && makeCustom(s.code, s.m, typeof s.name === 'string' ? s.name : '');
+    const name = typeof s?.name === 'string' ? s.name : '';
+    const c = s && (typeof s.text === 'string' ? makeSnippet(s.text, name) : makeCustom(s.code, s.m, name));
     if (c && !seen.has(c.id)) { seen.add(c.id); out.push(c); }
   }
   return out;
+}
+
+// FNV-1a, 32 bits, as 8 hex digits: a short, steady id for a text.
+function hash(text) {
+  let h = 0x811c9dc5;
+  for (let i = 0; i < text.length; i++) h = Math.imul(h ^ text.charCodeAt(i), 0x01000193);
+  return (h >>> 0).toString(16).padStart(8, '0');
 }
 
 // The shortcut behind an id: from the catalog, or one of the person's own.

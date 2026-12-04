@@ -15,6 +15,7 @@ import { QUALITY } from '../shared/proto.js';
 import { pressMessages, SHIFT, META } from './keys.js';
 import {
   GROUPS, CATALOG, DEFAULT_BAR, FUNCTION_KEYS, CUSTOM_KEYS, SWIPE_ACTIONS, makeCustom, cleanCustom, cleanBar, findShortcut, toggleOnBar,
+  makeSnippet, saveCustom,
 } from './shortcuts.js';
 
 const HIDE_AFTER_MS = 3500;  // the toolbar tucks itself away after this long without being used
@@ -22,6 +23,7 @@ const EDGE_ZONE_PX = 6;      // a hidden bar comes back when the mouse touches i
 const EDGES = ['top', 'bottom', 'left', 'right'];
 const DOUBLE_ESC_MS = 600;   // Esc twice within this brings back a hidden pointer
 const ESC_SEEN_MS = 400;     // an Esc the page saw this recently already went to the Mac
+const AUTO_RECONNECT_S = 3;  // a dropped connection reconnects by itself after this many seconds (once online)
 const PING_MS = 2000;
 const MAX_CLIP = 30000; // clipboard text, either way (the Mac has the same limit)
 const MAX_CLIP_IMAGE = 20 * 1024 * 1024; // clipboard pictures, either way (the Mac has the same limit)
@@ -92,6 +94,7 @@ export class Viewer {
       mouseSpeed: () => this.prefs.get('mouseSpeed'),
       onEdge: (p, push, locked) => this._edge(p, push, locked),
       claimDown: e => this._captureByClick(e),
+      scrollSpeed: () => this.prefs.get('scrollSpeed'),
     });
     this.keys = new KeyboardInput({
       surface: this.surface, softkbd: this.$('softkbd'), keysBar: this.$('keysBar'), session,
@@ -146,7 +149,8 @@ export class Viewer {
   }
 
   // The session ended (the Mac said bye, the network went): freeze the picture and say what happened.
-  ended(m, { canReconnect = true } = {}) {
+  // auto: the connection dropped, and onAuto() reconnects by itself after a short countdown (which can be stopped).
+  ended(m, { canReconnect = true, auto = false, onAuto } = {}) {
     this.gone = true;
     if (this.over) return;
     this._releaseCmd();
@@ -167,6 +171,37 @@ export class Viewer {
     this.$('clipSheet').hidden = true;
     this._inviteKeyboard(null);
     this.$('endedTitle').focus();
+    this._autoReconnect(auto && canReconnect && onAuto ? onAuto : null);
+  }
+
+  _autoReconnect(go) {
+    clearInterval(this.autoTimer);
+    const note = this.$('endedAuto');
+    note.hidden = !go;
+    if (!go) return;
+    this.$('endedAutoStop').onclick = () => {
+      clearInterval(this.autoTimer);
+      note.hidden = true;
+      this.$('btnReconnect').focus();
+    };
+    let left = AUTO_RECONNECT_S;
+    const tick = () => {
+      // Offline, or out of sight: wait (trying now would only fail).
+      if (navigator.onLine === false) {
+        this.$('endedAutoText').textContent = 'Reconnecting once this device is back online.';
+        return;
+      }
+      if (document.visibilityState !== 'visible') return;
+      if (left <= 0) {
+        clearInterval(this.autoTimer);
+        go();
+        return;
+      }
+      this.$('endedAutoText').textContent = `Reconnecting by itself in ${left}…`;
+      left--;
+    };
+    tick();
+    this.autoTimer = setInterval(tick, 1000);
   }
 
   destroy() {
@@ -178,6 +213,7 @@ export class Viewer {
     this._letGoOfMouse();
     clearTimeout(this.captureNoteTimer);
     clearTimeout(this.escTimer);
+    clearInterval(this.autoTimer);
     clearTimeout(this.hideNoteTimer);
     clearTimeout(this.inviteTimer);
     this.pointer?.detach();
@@ -805,6 +841,13 @@ export class Viewer {
     speed.value = String(this.prefs.get('mouseSpeed'));
     speedText();
     on('optMouseSpeed', 'input', () => { this.prefs.set('mouseSpeed', Number(speed.value)); speedText(); });
+    const scroll = $('optScrollSpeed'), scrollText = () => { $('scrollSpeedValue').textContent = `${Number(scroll.value).toFixed(2).replace(/0$/, '')}×`; };
+    scroll.value = String(this.prefs.get('scrollSpeed'));
+    scrollText();
+    on('optScrollSpeed', 'input', () => { this.prefs.set('scrollSpeed', Number(scroll.value)); scrollText(); });
+    $('scrollSpeedWrap').hidden = this.guest || !this.inputAllowed;
+    $('optAutoReconnect').checked = !!this.prefs.get('autoReconnect');
+    on('optAutoReconnect', 'change', e => this.prefs.set('autoReconnect', e.target.checked));
     const autoBox = $('optCaptureClick');
     autoBox.checked = !!this.prefs.get('captureOnClick');
     on('optCaptureClick', 'change', e => this.prefs.set('captureOnClick', e.target.checked));
@@ -1476,12 +1519,14 @@ export class Viewer {
       const m = [...$('keysEditor').querySelectorAll('.ke-own input[type=checkbox]:checked')].reduce((a, i) => a | Number(i.value), 0);
       const c = makeCustom($('keOwnKey').value, m, $('keOwnName').value);
       if (!c) return;
-      const own = [...this.customKeys.filter(x => x.id !== c.id), c];
-      this.prefs.set('customKeys', own.map(({ code, m, name }) => ({ code, m, name })));
-      this.prefs.set('keysBar', toggleOnBar(this.bar, c.id, true));
+      this._addOwn(c);
       $('keOwnName').value = '';
-      this._renderKeys();
-      this._renderKeysEditor();
+    });
+    this._on($('keTextAdd'), 'click', () => {
+      const c = makeSnippet($('keTextBody').value, $('keTextName').value);
+      if (!c) return $('keTextBody').focus();
+      this._addOwn(c);
+      $('keTextBody').value = $('keTextName').value = '';
     });
 
     // Swipes.
@@ -1499,6 +1544,14 @@ export class Viewer {
     $('hideCursorWrap').hidden = !!this.touchFirst || this.guest;
     this._on($('optHideCursor'), 'change', e => this._setHideCursor(e.target.checked));
     if (this.prefs.get('hideCursor')) this._setHideCursor(true, { note: false });
+  }
+
+  // A homemade key or text button: saved, and put on the bar.
+  _addOwn(c) {
+    this.prefs.set('customKeys', saveCustom([...this.customKeys.filter(x => x.id !== c.id), c]));
+    this.prefs.set('keysBar', toggleOnBar(this.bar, c.id, true));
+    this._renderKeys();
+    this._renderKeysEditor();
   }
 
   _renderKeys() {
@@ -1587,7 +1640,7 @@ export class Viewer {
           extra.setAttribute('aria-label', `Remove ${s.label}`);
           extra.addEventListener('click', e => {
             e.preventDefault();
-            this.prefs.set('customKeys', this.customKeys.filter(x => x.id !== s.id).map(({ code, m, name }) => ({ code, m, name })));
+            this.prefs.set('customKeys', saveCustom(this.customKeys.filter(x => x.id !== s.id)));
             this.prefs.set('keysBar', toggleOnBar(this.bar, s.id, false));
             this._renderKeys();
             this._renderKeysEditor();

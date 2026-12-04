@@ -160,6 +160,14 @@ export class KeyboardInput {
     for (const m of textMessages(s)) this.session.sendInput(m);
   }
 
+  // A keys bar text button: its text, typed on the Mac whatever keys are latched; each new line is a press of return.
+  _typeText(text) {
+    text.split('\n').forEach((line, i) => {
+      if (i) for (const m of pressMessages('Enter', 'Enter', 0)) this.session.sendInput(m);
+      for (const m of textMessages(line)) this.session.sendInput(m);
+    });
+  }
+
   // --- keys bar ---
 
   _keysBarClick(e) {
@@ -186,6 +194,7 @@ export class KeyboardInput {
   _press(s) {
     // One of the Mac's special keys (volume, brightness, media): the Mac app presses it itself.
     if (s.sys) this.session.sendInput({ t: 'sys', k: s.sys });
+    else if (s.text !== undefined) this._typeText(s.text);
     else for (const m of pressMessages(s.code, s.key, s.m | this.sticky)) this.session.sendInput(m);
     this._setSticky(0);
   }

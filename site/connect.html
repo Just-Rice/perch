@@ -269,6 +269,12 @@
       <input type="range" id="optMouseSpeed" min="0.2" max="2" step="0.05" value="1" title="How far a captured mouse moves the Mac's pointer">
       <output id="mouseSpeedValue" for="optMouseSpeed">1×</output>
     </label>
+    <label class="tb-select" id="scrollSpeedWrap">
+      <span>Scroll speed</span>
+      <input type="range" id="optScrollSpeed" min="0.25" max="3" step="0.05" value="1" title="How far scrolling goes on the Mac">
+      <output id="scrollSpeedValue" for="optScrollSpeed">1×</output>
+    </label>
+    <label class="check" id="autoReconnectWrap"><input type="checkbox" id="optAutoReconnect"> Reconnect by itself if the connection drops</label>
     <label class="check" id="swapWrap"><input type="checkbox" id="optSwap"> Ctrl acts as ⌘ (Command)</label>
     <p class="fine" id="swapHelp">Ctrl+C copies, Ctrl+V pastes, as on this keyboard. Turn off to send Ctrl itself.</p>
     <label class="tb-select" id="windowWrap" hidden>
@@ -329,6 +335,15 @@
         <button type="button" id="keOwnAdd" class="btn small">Add</button>
       </div>
     </fieldset>
+    <fieldset class="ke-own">
+      <legend>A button that types text</legend>
+      <textarea id="keTextBody" rows="2" maxlength="2000" spellcheck="false" autocapitalize="off"
+        placeholder="An email address, a command, a reply you send a lot…" aria-label="Text the button types"></textarea>
+      <div class="ke-mods">
+        <input type="text" id="keTextName" maxlength="16" placeholder="Name (optional)" aria-label="Name for the text button">
+        <button type="button" id="keTextAdd" class="btn small">Add</button>
+      </div>
+    </fieldset>
     <button type="button" id="keysReset" class="btn small quiet">Back to the usual keys</button>
   </div>
 
@@ -362,6 +377,8 @@
     <div class="ended-card">
       <h2 id="endedTitle" tabindex="-1">Disconnected</h2>
       <p id="endedBody"></p>
+      <p id="endedAuto" class="fine" role="status" hidden><span id="endedAutoText"></span>
+        <button type="button" id="endedAutoStop" class="btn small quiet">Don't</button></p>
       <div class="stack">
         <button type="button" id="btnReconnect" class="btn primary big" data-icon="refresh">Reconnect</button>
         <button type="button" id="btnEndHome" class="btn quiet">Back to start</button>

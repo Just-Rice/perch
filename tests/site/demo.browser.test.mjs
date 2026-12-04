@@ -369,8 +369,61 @@ test('desktop: mouse moves, clicks, double clicks, right clicks and scrolling', 
   assert.equal(wheel.dy, 120);
   assert.equal(wheel.dx, 0);
   assert.ok(Math.abs(wheel.x - 0.5) < 0.001);
+
+  // Scroll speed, from More: at half, the same notch goes half as far.
+  await page.eval(`(() => { const s = document.getElementById('optScrollSpeed'); s.value = '0.5'; s.dispatchEvent(new Event('input')); })()`);
+  assert.equal(await page.text('#scrollSpeedValue'), '0.5×');
+  n = await count(page);
+  await page.mouse('mouseWheel', 640, 400, { deltaX: 0, deltaY: 120 });
+  await page.waitFor(`window.__perch.demoMessages.slice(${n}).some(m => m.t === 'w')`, { what: 'a slower scroll' });
+  assert.equal((await messages(page, n)).find(m => m.t === 'w').dy, 60);
+  await page.eval(`localStorage.removeItem('perch.prefs.v1')`);
   assert.deepEqual(page.problems(), []);
   await page.close();
+});
+
+test('keys bar: a button that types text, new lines as return', async () => {
+  const page = await openPage(stack, demoUrl());
+  await ready(page);
+  await page.eval(`window.__perch.viewer._openKeysEditor()`);
+  await page.eval(`(() => { document.getElementById('keTextBody').value = 'hi there\\nls -la'; document.getElementById('keTextName').value = 'Hi';
+    document.getElementById('keTextAdd').click(); })()`);
+  await page.shot('viewer-keys-text-button');
+  const id = await page.eval(`window.__perch.viewer.bar.find(id => id.startsWith('t:'))`);
+  assert.ok(id, 'on the bar');
+  assert.equal(await page.eval(`document.querySelector('#keysList [data-key="${id}"]').textContent`), 'Hi');
+  assert.deepEqual(await page.eval(`JSON.parse(localStorage.getItem('perch.prefs.v1')).customKeys`), [{ text: 'hi there\nls -la', name: 'Hi' }]);
+  await page.eval(`window.__perch.viewer._closeKeysEditor()`);
+  const n = await count(page);
+  await page.eval(`document.querySelector('#keysList [data-key="${id}"]').click()`);
+  const sent = (await messages(page, n)).filter(m => m.t === 'txt' || m.t === 'k').map(m => (m.t === 'txt' ? m.s : `${m.c}${m.d ? '↓' : '↑'}`));
+  assert.deepEqual(sent, ['hi there', 'Enter↓', 'Enter↑', 'ls -la']);
+  await page.eval(`localStorage.removeItem('perch.prefs.v1')`);
+  assert.deepEqual(page.problems(), []);
+  await page.close();
+});
+
+test('a dropped connection: the card counts down and reconnects by itself, unless stopped', async () => {
+  const page = await openPage(stack, demoUrl());
+  await ready(page);
+  const end = `window.__perch.viewer.ended({ title: 'Connection lost', body: 'The network dropped.' },
+    { canReconnect: true, auto: true, onAuto: () => { window.__auto = (window.__auto || 0) + 1; } })`;
+  await page.eval(end);
+  assert.equal(await page.eval(`document.getElementById('endedAuto').hidden`), false);
+  assert.match(await page.text('#endedAutoText'), /Reconnecting by itself in 3/);
+  await page.shot('viewer-auto-reconnect');
+  await page.waitFor(`window.__auto === 1`, { what: 'the reconnect', timeoutMs: 6000 });
+  await page.close();
+
+  // "Don't" stops it; a session the Mac ended on purpose never counts down.
+  const again = await openPage(stack, demoUrl());
+  await ready(again);
+  await again.eval(end);
+  await again.eval(`document.getElementById('endedAutoStop').click()`);
+  await sleep(4000);
+  assert.equal(await again.eval(`window.__auto ?? 0`), 0);
+  assert.equal(await again.eval(`document.getElementById('endedAuto').hidden`), true);
+  await again.close();
 });
 
 test('desktop: keys go to the Mac with the protocol\'s code, key and modifier bits; focus loss releases them', async () => {

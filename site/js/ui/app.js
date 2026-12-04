@@ -323,6 +323,7 @@ async function runSession(app, target) {
     }
     if (e.kind === 'cancelled') return showHome(app);
     if (e.kind === 'use-backup') return showPairChoice(app, target, e.name);
+    if (retryLater(app, target, e)) return;
     showFailure(app, e, target);
   }
 }
@@ -381,6 +382,39 @@ function showMessage(app, m, target) {
   app.ui.message(m, { primary, secondary });
 }
 
+// Reconnecting by itself after the connection dropped: the Mac may not be reachable yet (this device's network just
+// came back, the Mac's is still waking up), so a few more tries, further apart, before saying so.
+const AUTO_RETRY_KINDS = new Set(['timeout', 'brokers', 'webrtc', 'lost']);
+const AUTO_RETRY_MS = [3000, 8000, 15000];
+
+function retryLater(app, target, e) {
+  const left = target.autoRetries ?? 0;
+  if (!(left > 0) || !AUTO_RETRY_KINDS.has(e.kind)) return false;
+  closeCurrent(app);
+  const run = app.run = {};
+  const wait = AUTO_RETRY_MS[Math.max(0, AUTO_RETRY_MS.length - left)];
+  app.ui.progress(`Reconnecting to ${target.mac?.label || target.mac?.name || 'your Mac'}`);
+  $('progressNote').textContent = `It didn't answer yet. Trying again in ${Math.round(wait / 1000)} seconds…`;
+  whenOnline(() => setTimeout(() => {
+    if (app.run === run) retry(app, { ...target, autoRetries: left - 1 });
+  }, wait));
+  return true;
+}
+
+// Runs fn now if this device is online and the page is in view, otherwise as soon as both are true.
+function whenOnline(fn) {
+  const ready = () => navigator.onLine !== false && document.visibilityState === 'visible';
+  if (ready()) return fn();
+  const check = () => {
+    if (!ready()) return;
+    window.removeEventListener('online', check);
+    document.removeEventListener('visibilitychange', check);
+    fn();
+  };
+  window.addEventListener('online', check);
+  document.addEventListener('visibilitychange', check);
+}
+
 function retry(app, target) {
   if (target.route === 'backup' || target.route === 'backup-form') return showBackup(app, { name: target.macName });
   if (target.route === 'passkey') {
@@ -395,6 +429,8 @@ function retry(app, target) {
 
 function startViewer(app, conn, hi, ready, again) {
   $('app').hidden = true;
+  // This Mac's own quality, picture shape and speeds (a guest's Mac isn't one of yours: the usual ones).
+  app.prefs.useMac(again.mac?.hostId ?? (again.macName ? `name:${again.macName}` : null));
   const viewer = new Viewer({
     root: $('viewer'),
     session: conn,
@@ -418,7 +454,11 @@ function startViewer(app, conn, hi, ready, again) {
     if (app.conn === conn) app.conn = null;
     if (err.kind === 'bye' && err.reason === 'removed' && again.mac) app.macs.forget(again.mac.hostId);
     const m = messageFor(err, again.route);
-    viewer.ended(m, { canReconnect: m.action !== 'home' && !(err.kind === 'bye' && err.reason === 'removed') });
+    const canReconnect = m.action !== 'home' && !(err.kind === 'bye' && err.reason === 'removed');
+    // Only a dropped connection comes back by itself: not one the Mac ended on purpose, and not a backup sign-in,
+    // which needs the password typed again.
+    const auto = canReconnect && err.kind === 'lost' && again.route !== 'backup-form' && app.prefs.get('autoReconnect');
+    viewer.ended(m, { canReconnect, auto, onAuto: () => retry(app, { ...again, autoRetries: AUTO_RETRY_MS.length }) });
   };
   viewer.mount();
   conn.goLive();

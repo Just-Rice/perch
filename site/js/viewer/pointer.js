@@ -12,6 +12,8 @@ const EDGE_PX = 2;
 
 // A captured mouse's speed, chosen in More: from a fifth as fast to twice as fast as the page's own pointer.
 export const MIN_SPEED = 0.2, MAX_SPEED = 2;
+// Scrolling's speed, chosen in More: from a quarter as far to three times as far.
+export const SCROLL_MIN = 0.25, SCROLL_MAX = 3;
 
 // Touchpad mode: the Mac's pointer moves this many times as far as the finger, across the picture.
 const TOUCHPAD_SPEED = 1.6;
@@ -31,10 +33,11 @@ export class PointerInput {
   // that click, nor its release.
   constructor({ surface, video, session, view, size, enabled = () => true, onActivity = () => {}, touchpad = () => false,
     onSwipe = () => {}, swipesOn = () => false, layout = { get: () => FIT, pan: () => {} }, mouseSpeed = () => 1, onEdge = () => null,
-    claimDown = () => false }) {
+    claimDown = () => false, scrollSpeed = () => 1 }) {
     // mouseSpeed(): how far a captured mouse moves the Mac's pointer, 1 = as far as on this screen.
+    // scrollSpeed(): how far scrolling goes on the Mac, 1 = as far as it would on this screen.
     Object.assign(this, { surface, video, session, view, size, enabled, onActivity, touchpad, onSwipe, swipesOn, layout, mouseSpeed, onEdge,
-      claimDown });
+      claimDown, scrollSpeed });
     this.swipe = new SwipeDetector();
     this.clicks = new ClickCounter();
     this.wheel = new WheelAccumulator();
@@ -202,7 +205,13 @@ export class PointerInput {
       if (!r.pass) return;
     }
     const p = this.pos(e);
-    this.wheel.add(dx, dy, p.x, p.y);
+    this._scroll(dx, dy, p);
+  }
+
+  // Scrolling (wheel, touchpad or fingers), at the chosen speed. A swipe was told apart before this, at the real size.
+  _scroll(dx, dy, p) {
+    const k = Math.min(SCROLL_MAX, Math.max(SCROLL_MIN, Number(this.scrollSpeed()) || 1));
+    this.wheel.add(dx * k, dy * k, p.x, p.y);
     this._schedule();
   }
 
@@ -277,8 +286,7 @@ export class PointerInput {
     }
     const p = this.last;
     if (a.a === 'scroll') {
-      this.wheel.add(a.dx, a.dy, p.x, p.y);
-      this._schedule();
+      this._scroll(a.dx, a.dy, p);
     } else if (a.a === 'click') {
       this._flushMove();
       this.session.sendInput({ t: 'b', b: a.b, d: true, x: p.x, y: p.y, n: a.n });
@@ -319,9 +327,7 @@ export class PointerInput {
         continue;
       }
       if (a.a === 'scroll') {
-        const p = this.map(a.x, a.y);
-        this.wheel.add(a.dx, a.dy, p.x, p.y);
-        this._schedule();
+        this._scroll(a.dx, a.dy, this.map(a.x, a.y));
         continue;
       }
       const p = this.map(a.x, a.y);

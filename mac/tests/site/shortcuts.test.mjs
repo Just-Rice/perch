@@ -2,7 +2,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  CATALOG, DEFAULT_BAR, FUNCTION_KEYS, makeCustom, cleanCustom, cleanBar, findShortcut, toggleOnBar, modLabel, SwipeDetector, SWIPE,
+  CATALOG, DEFAULT_BAR, FUNCTION_KEYS, makeCustom, makeSnippet, saveCustom, cleanRemap, ownKeyName, cleanCustom, cleanBar, findShortcut, toggleOnBar, modLabel, SwipeDetector, SWIPE,
 } from '../../site/js/viewer/shortcuts.js';
 import { SHORTCUTS, SHIFT, CTRL, ALT, META } from '../../site/js/viewer/keys.js';
 import { toDisplay } from '../../site/js/viewer/coords.js';
@@ -64,4 +64,30 @@ test('the last page pixels at the picture edge reach the Mac\'s very edge (for t
   assert.equal(toDisplay(683, 767, box, 1920, 1080, undefined, 2).y, 1);
   assert.equal(toDisplay(0.5, 400, box, 1920, 1080, undefined, 2).x, 0);
   assert.equal(toDisplay(683, 400, box, 1920, 1080, undefined, 2).y, toDisplay(683, 400, box, 1920, 1080).y, 'the middle is unchanged');
+});
+
+test('text buttons: a steady id from the text, a short label, saved and cleaned with the homemade keys', () => {
+  assert.equal(makeSnippet('   '), null);
+  assert.equal(makeSnippet(42), null);
+  const a = makeSnippet('me@example.com'), b = makeSnippet('me@example.com', 'Email');
+  assert.equal(a.id, b.id);
+  assert.match(a.id, /^t:[0-9a-f]{8}$/);
+  assert.equal(a.label, 'me@example.…');
+  assert.equal(b.label, 'Email');
+  assert.equal(makeSnippet('a\r\nb').text, 'a\nb');
+  const k = makeCustom('KeyK', META, 'Kill');
+  const saved = saveCustom([k, b]);
+  assert.deepEqual(saved, [{ code: 'KeyK', m: META, name: 'Kill' }, { text: 'me@example.com', name: 'Email' }]);
+  const back = cleanCustom([...saved, { text: '' }, { text: 'me@example.com' }]);
+  assert.deepEqual(back.map(s => s.id), [k.id, b.id]);
+  assert.equal(findShortcut(b.id, back).text, 'me@example.com');
+});
+
+test('remapping: saved maps are cleaned; keys are named as on this keyboard', () => {
+  assert.deepEqual(cleanRemap({ AltLeft: 'ControlLeft', CapsLock: '', KeyA: 'NotAKey', 'bad code!': 'KeyB', F1: 7 }), { AltLeft: 'ControlLeft', CapsLock: '' });
+  assert.deepEqual(cleanRemap([1, 2]), {});
+  assert.equal(ownKeyName('MetaLeft'), 'Search / Windows key');
+  assert.equal(ownKeyName('MetaLeft', { apple: true }), '\u2318 Command');
+  assert.equal(ownKeyName('AltRight'), 'Alt (right)');
+  assert.equal(ownKeyName('KeyQ'), 'Q');
 });

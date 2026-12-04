@@ -67,14 +67,8 @@ export const CATALOG = [
   k('lock', 'Lock', 'Lock the screen (⌃⌘Q)', 'KeyQ', 'q', META | CTRL, 'System'),
   k('settings', '⌘,', "This app's settings", 'Comma', ',', META, 'System'),
 
-  mk('volumeUp', 'Vol +', 'Volume up', 'volumeUp'),
-  mk('volumeDown', 'Vol −', 'Volume down', 'volumeDown'),
-  mk('mute', 'Mute', 'Mute or unmute the Mac', 'mute'),
   mk('brightnessUp', 'Bright +', 'Screen brighter', 'brightnessUp'),
   mk('brightnessDown', 'Bright −', 'Screen dimmer', 'brightnessDown'),
-  mk('playPause', '⏯', 'Play or pause', 'playPause'),
-  mk('nextTrack', '⏭', 'Next track', 'next'),
-  mk('previousTrack', '⏮', 'Previous track', 'previous'),
   mk('keyboardLightUp', 'Keys light +', 'Keyboard backlight brighter', 'keyboardLightUp'),
   mk('keyboardLightDown', 'Keys light −', 'Keyboard backlight dimmer', 'keyboardLightDown'),
 
@@ -117,15 +111,41 @@ export function makeCustom(code, m, label = '') {
   return { id: `c:${modLabel(m)}${code}`, name, label: name || combo, title: name ? `${name} (${combo})` : combo, code, key: c[1], m, group: 'Yours' };
 }
 
-// Saved homemade shortcuts, cleaned: anything malformed (an old or edited save) is dropped.
+// The longest text one button types.
+export const MAX_SNIPPET = 2000;
+
+// A button that types some text on the Mac (an email address, a command you use a lot), or null if there's no text.
+// Its id comes from the text, so the same text is one button.
+export function makeSnippet(text, label = '') {
+  const t = typeof text === 'string' ? text.replace(/\r\n?/g, '\n').slice(0, MAX_SNIPPET) : '';
+  if (!t.trim()) return null;
+  const name = String(label).trim().slice(0, 16);
+  const flat = t.replace(/\s+/g, ' ').trim();
+  const short = flat.length > 12 ? `${flat.slice(0, 11)}…` : flat;
+  return { id: `t:${hash(t)}`, name, label: name || short, title: `Types \u201c${flat.length > 60 ? `${flat.slice(0, 59)}…` : flat}\u201d`,
+    text: t, group: 'Yours' };
+}
+
+// What's saved for a homemade button: its keys, or its text.
+export const saveCustom = list => list.map(({ code, m, name, text }) => (text !== undefined ? { text, name } : { code, m, name }));
+
+// Saved homemade shortcuts and text buttons, cleaned: anything malformed (an old or edited save) is dropped.
 export function cleanCustom(list) {
   if (!Array.isArray(list)) return [];
   const out = [], seen = new Set();
   for (const s of list.slice(0, 40)) {
-    const c = s && makeCustom(s.code, s.m, typeof s.name === 'string' ? s.name : '');
+    const name = typeof s?.name === 'string' ? s.name : '';
+    const c = s && (typeof s.text === 'string' ? makeSnippet(s.text, name) : makeCustom(s.code, s.m, name));
     if (c && !seen.has(c.id)) { seen.add(c.id); out.push(c); }
   }
   return out;
+}
+
+// FNV-1a, 32 bits, as 8 hex digits: a short, steady id for a text.
+function hash(text) {
+  let h = 0x811c9dc5;
+  for (let i = 0; i < text.length; i++) h = Math.imul(h ^ text.charCodeAt(i), 0x01000193);
+  return (h >>> 0).toString(16).padStart(8, '0');
 }
 
 // The shortcut behind an id: from the catalog, or one of the person's own.
@@ -156,7 +176,6 @@ export const SWIPE_ACTIONS = {
   tabs: { label: 'Switch browser tabs (⌃Tab)', next: 'nextTab', prev: 'prevTab' },
   off: { label: 'Nothing (scroll sideways)' },
 };
-export const DEFAULT_SWIPE = 'apps';
 
 // Two-finger swipes on a touchpad arrive as sideways wheel events. One that is clearly sideways and long enough is a
 // swipe (fired once, then the rest of that gesture is swallowed); anything else is scrolling and is passed on.
@@ -182,4 +201,39 @@ export class SwipeDetector {
     this.fired = true;
     return { pass: false, swipe: Math.sign(this.sum) };
   }
+}
+
+// --- remapping keys: a key on this keyboard presses another on the Mac ---
+
+// What a key can be on the Mac, as [code, label]; '' turns the key off.
+export const MAC_KEYS = [
+  ['MetaLeft', '⌘ Command'], ['AltLeft', '⌥ Option'], ['ControlLeft', '⌃ Control'], ['ShiftLeft', '⇧ Shift'],
+  ['MetaRight', '⌘ Command (right)'], ['AltRight', '⌥ Option (right)'], ['ControlRight', '⌃ Control (right)'],
+  ['ShiftRight', '⇧ Shift (right)'], ['CapsLock', 'Caps Lock'],
+  ...CUSTOM_KEYS.map(([code, , label]) => [code, label]),
+  ['', 'Nothing (the key does nothing)'],
+];
+const MAC_KEY_CODES = new Set(MAC_KEYS.map(k => k[0]));
+const KEY_LABELS = new Map(CUSTOM_KEYS.map(([code, , label]) => [code, label]));
+
+// What a key on this keyboard is called: its modifiers by the names they have on this kind of keyboard.
+export function ownKeyName(code, { apple = false } = {}) {
+  const r = /^(Shift|Control|Alt|Meta)(Left|Right)$/.exec(code);
+  if (r) {
+    const names = apple ? { Shift: '⇧ Shift', Control: '⌃ Control', Alt: '⌥ Option', Meta: '⌘ Command' }
+      : { Shift: 'Shift', Control: 'Ctrl', Alt: 'Alt', Meta: 'Search / Windows key' };
+    return `${names[r[1]]}${r[2] === 'Right' ? ' (right)' : ''}`;
+  }
+  if (code === 'CapsLock') return 'Caps Lock';
+  return KEY_LABELS.get(code) ?? code;
+}
+
+// A saved remapping, cleaned: {code: code} with known Mac keys only, at most 40.
+export function cleanRemap(v) {
+  const out = {};
+  if (!v || typeof v !== 'object' || Array.isArray(v)) return out;
+  for (const [from, to] of Object.entries(v).slice(0, 40)) {
+    if (/^[A-Za-z0-9]{1,24}$/.test(from) && typeof to === 'string' && MAC_KEY_CODES.has(to)) out[from] = to;
+  }
+  return out;
 }

@@ -1,23 +1,59 @@
 // Small viewer preferences remembered in this browser: picture quality, "Ctrl acts as ⌘", the last backup Mac name,
 // the volume. Nothing here is secret. Missing or blocked storage just means the defaults every time.
+// A few depend on the Mac (PER_MAC): each Mac remembers its own, and a Mac with none yet starts from the last choice.
 import { safeStorage } from './macs.js';
 import { QUALITY, DEFAULT_QUALITY } from '../shared/proto.js';
 
 export const PREFS_KEY = 'perch.prefs.v1';
 
+// Remembered for each Mac: its picture quality and shape, and how far the mouse and scrolling go on it.
+export const PER_MAC = ['quality', 'shape', 'mouseSpeed', 'scrollSpeed'];
+const MAX_MACS = 30; // the Macs whose own choices are kept (the least recently changed go first)
+
+// How far a captured mouse and scrolling go on the Mac, smallest and largest (1 = as on this screen).
+export const MOUSE_SPEED = [0.2, 2], SCROLL_SPEED = [0.25, 3];
+
 export function defaultPrefs({ apple = false } = {}) {
   return {
     quality: DEFAULT_QUALITY, swapCtrlCmd: !apple, backupName: '', volume: 1, muted: false, stats: false,
     captureOnClick: false, hideCursor: false,
+    escToMac: true, // the Esc that lets go of a captured mouse goes on to the Mac too
+    autoReconnect: true, // a session whose connection dropped connects again by itself
     // The toolbar: which edge it sits on, where along that edge (0..1), and whether it hides itself when not in use
     // (otherwise it stays put and the Mac's picture makes room for it).
     tbEdge: 'top', tbPos: 0.5, tbAutoHide: null, // null: hide on touch screens only
-    keysBar: null, customKeys: [], swipe: 'apps',
+    keysBar: null, customKeys: [],
+    // Swiping sideways, as on a Mac: two fingers on a touchpad scroll; three on a touch screen switch desktops.
+    padSwipe: 'off', swipe: 'spaces',
     clipSync: true, // what's copied on the Mac lands on this device's clipboard by itself
-    mouseSpeed: 1, // a captured mouse: how far it moves the Mac's pointer (0.2 to 2, 1 = as on this screen)
     shape: 'fit', // the picture on this screen: 'fit' (whole, bars where the shapes differ), 'fill' or 'stretch'
+    mouseSpeed: 1, // a captured mouse: how far it moves the Mac's pointer (0.2 to 2, 1 = as on this screen)
+    scrollSpeed: 1, // how far scrolling goes on the Mac (0.25 to 3, 1 = as on this screen)
+    keyRemap: {}, // keys on this keyboard that press others on the Mac: {code: code}, '' = the key does nothing
   };
 }
+
+const bool = v => (typeof v === 'boolean' ? v : undefined);
+const range = (lo, hi) => v => (Number.isFinite(v) ? Math.min(hi, Math.max(lo, v)) : undefined);
+// What a saved value may be: each check gives the value to use, or undefined for "keep the default".
+const CHECKS = {
+  quality: v => (typeof v === 'string' && v in QUALITY ? v : undefined),
+  swapCtrlCmd: bool,
+  backupName: v => (typeof v === 'string' ? v.slice(0, 40) : undefined),
+  volume: range(0, 1),
+  muted: bool, stats: bool, captureOnClick: bool, escToMac: bool, autoReconnect: bool, hideCursor: bool, tbAutoHide: bool,
+  clipSync: bool, tbHideNoted: bool,
+  tbEdge: v => (['top', 'bottom', 'left', 'right'].includes(v) ? v : undefined),
+  tbPos: range(0, 1),
+  keysBar: v => (Array.isArray(v) ? v.slice(0, 80) : undefined),
+  customKeys: v => (Array.isArray(v) ? v.slice(0, 40) : undefined),
+  swipe: v => (typeof v === 'string' ? v : undefined),
+  padSwipe: v => (typeof v === 'string' ? v : undefined),
+  shape: v => (['fit', 'fill', 'stretch'].includes(v) ? v : undefined),
+  mouseSpeed: range(...MOUSE_SPEED),
+  scrollSpeed: range(...SCROLL_SPEED),
+  keyRemap: v => (v && typeof v === 'object' && !Array.isArray(v) ? v : undefined), // cleaned where it's used (cleanRemap)
+};
 
 export class Prefs {
   constructor({ storage = safeStorage(), apple = false } = {}) {
@@ -26,31 +62,51 @@ export class Prefs {
     // Only what the person chose is saved, so a default (like the Ctrl/⌘ swap, which depends on the keyboard) is
     // worked out afresh each time rather than frozen by an unrelated change such as the quality.
     this.chosen = {};
+    this.mac = null;
     try {
       const saved = JSON.parse(storage.getItem(PREFS_KEY) || '{}');
-      if (saved && typeof saved === 'object') {
+      if (saved && typeof saved === 'object' && !Array.isArray(saved)) {
         this.chosen = { ...saved };
-        if (saved.quality in QUALITY) this.values.quality = saved.quality;
-        if (typeof saved.swapCtrlCmd === 'boolean') this.values.swapCtrlCmd = saved.swapCtrlCmd;
-        if (typeof saved.backupName === 'string') this.values.backupName = saved.backupName.slice(0, 40);
-        if (Number.isFinite(saved.volume)) this.values.volume = Math.min(1, Math.max(0, saved.volume));
-        if (typeof saved.muted === 'boolean') this.values.muted = saved.muted;
-        if (typeof saved.stats === 'boolean') this.values.stats = saved.stats;
-        for (const k of ['captureOnClick', 'hideCursor', 'tbAutoHide', 'clipSync', 'tbHideNoted']) if (typeof saved[k] === 'boolean') this.values[k] = saved[k];
-        if (['top', 'bottom', 'left', 'right'].includes(saved.tbEdge)) this.values.tbEdge = saved.tbEdge;
-        if (Number.isFinite(saved.tbPos)) this.values.tbPos = Math.min(1, Math.max(0, saved.tbPos));
-        if (Array.isArray(saved.keysBar)) this.values.keysBar = saved.keysBar.slice(0, 80);
-        if (Array.isArray(saved.customKeys)) this.values.customKeys = saved.customKeys.slice(0, 40);
-        if (typeof saved.swipe === 'string') this.values.swipe = saved.swipe;
-        if (Number.isFinite(saved.mouseSpeed)) this.values.mouseSpeed = Math.min(2, Math.max(0.2, saved.mouseSpeed));
-        if (['fit', 'fill', 'stretch'].includes(saved.shape)) this.values.shape = saved.shape;
+        for (const [k, check] of Object.entries(CHECKS)) {
+          const v = k in saved ? check(saved[k]) : undefined;
+          if (v !== undefined) this.values[k] = v;
+        }
       }
     } catch { /* keep the defaults */ }
+    // The Mac-dependent ones before any Mac is chosen: what a Mac with no choices of its own starts from.
+    this.base = Object.fromEntries(PER_MAC.map(k => [k, this.values[k]]));
   }
+
   get(k) { return this.values[k]; }
+
   set(k, v) {
     this.values[k] = v;
     this.chosen[k] = v;
+    if (PER_MAC.includes(k)) {
+      this.base[k] = v;
+      if (this.mac) {
+        const macs = this._macs();
+        macs[this.mac] = { ...macs[this.mac], [k]: v, at: Date.now() };
+        const old = Object.keys(macs).sort((a, b) => (macs[b].at || 0) - (macs[a].at || 0)).slice(MAX_MACS);
+        for (const id of old) delete macs[id];
+      }
+    }
     try { this.storage.setItem(PREFS_KEY, JSON.stringify(this.chosen)); } catch { /* not remembered, that's all */ }
+  }
+
+  // The Mac this viewer is on (an id that stays the same for it), or null: its own choices come in for PER_MAC.
+  useMac(id) {
+    this.mac = id ? String(id) : null;
+    const own = (this.mac && this._macs()[this.mac]) || {};
+    for (const k of PER_MAC) {
+      const v = k in own ? CHECKS[k](own[k]) : undefined;
+      this.values[k] = v !== undefined ? v : this.base[k];
+    }
+  }
+
+  _macs() {
+    const m = this.chosen.macs;
+    if (!m || typeof m !== 'object' || Array.isArray(m)) this.chosen.macs = {};
+    return this.chosen.macs;
   }
 }

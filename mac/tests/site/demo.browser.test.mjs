@@ -15,6 +15,7 @@ const demoUrl = (params = {}) => `${stack.base}connect.html?${new URLSearchParam
 // Messages the viewer sent since `from` (an index into the demo's list).
 const messages = (page, from = 0) => page.eval(`window.__perch.demoMessages.slice(${from})`);
 const count = page => page.eval('window.__perch.demoMessages.length');
+const PASTE_WAIT = 400; // viewer.js PASTE_WAIT_MS: how long ⌘V waits for the browser's paste event
 const without = (list, ...types) => list.filter(m => !types.includes(m.t));
 
 async function geometry(page) {
@@ -143,6 +144,55 @@ test('desktop: capturing the mouse, as games do: the Mac\u2019s pointer moves by
   await page.close();
 });
 
+test('desktop: Esc that lets go of a captured mouse goes to the Mac too, and a click captures it again', async () => {
+  const page = await openPage(stack, demoUrl());
+  await ready(page);
+  await floatingBar(page);
+  // Play the browser's part: a lock that's granted at once, and one that the browser lets go of by itself (Esc).
+  await page.eval(`(() => { const s = document.getElementById('surface'); window.__locks = 0;
+    const lock = on => { if (on) Object.defineProperty(document, 'pointerLockElement', { configurable: true, get: () => s });
+      else delete document.pointerLockElement; document.dispatchEvent(new Event('pointerlockchange')); };
+    s.requestPointerLock = async () => { window.__locks++; lock(true); };
+    document.exitPointerLock = () => lock(false);
+    window.__browserLetsGo = () => lock(false); })()`);
+  const surface = (type, extra = '') => page.eval(`document.getElementById('surface').dispatchEvent(new PointerEvent('${type}',
+    { pointerType: 'mouse', bubbles: true, cancelable: true, button: 0, clientX: 200, clientY: 200${extra} }))`);
+  const escs = list => list.filter(m => m.t === 'k' && m.c === 'Escape').map(m => m.d);
+  await page.eval(`window.__perch.viewer._capture()`);
+  await page.waitFor(`document.getElementById('viewer').classList.contains('captured')`, { what: 'captured' });
+
+  // The browser lets go (Esc): the Mac gets an Esc press, and the page offers to capture by a click from now on.
+  let n = await count(page);
+  await page.eval(`window.__browserLetsGo()`);
+  await page.waitFor(`!!document.querySelector('#banners [data-id="recapture"]')`, { what: 'the offer to capture by a click' });
+  assert.deepEqual(escs(await messages(page, n)), [true, false]);
+  await page.eval(`document.querySelector('#banners [data-id="recapture"] button.btn').click()`);
+  assert.equal(await page.eval(`document.getElementById('optCaptureClick').checked`), true);
+  assert.equal(await page.eval(`JSON.parse(localStorage.getItem('perch.prefs.v1')).captureOnClick`), true, 'remembered');
+
+  // A click on the picture captures the mouse, and that's all it does: no click on the Mac.
+  n = await count(page);
+  await surface('pointerdown', ', buttons: 1');
+  await surface('pointerup');
+  await page.waitFor(`document.getElementById('viewer').classList.contains('captured')`, { what: 'captured by the click' });
+  assert.equal(await page.eval('window.__locks'), 2);
+  await sleep(80);
+  assert.deepEqual((await messages(page, n)).filter(m => m.t === 'b'), []);
+
+  // Perch letting go itself (the toolbar button) sends nothing; nor does a browser that passed the Esc on already.
+  n = await count(page);
+  await page.eval(`document.getElementById('tbCapture').click()`);
+  await page.waitFor(`!document.getElementById('viewer').classList.contains('captured')`, { what: 'let go' });
+  await page.eval(`window.__perch.viewer._capture()`);
+  await page.eval(`(() => { window.__perch.viewer.escSeen = performance.now(); window.__browserLetsGo(); })()`);
+  await sleep(200);
+  assert.deepEqual(escs(await messages(page, n)), []);
+  assert.equal(await page.eval(`document.querySelectorAll('#banners [data-id="recapture"]').length`), 0, 'offered once');
+  await page.eval(`localStorage.removeItem('perch.prefs.v1')`);
+  assert.deepEqual(page.problems(), []);
+  await page.close();
+});
+
 test('clipboard: paste this device’s text on the Mac, copy the Mac’s text here, and the fallback box', async () => {
   const page = await openPage(stack, demoUrl());
   await ready(page);
@@ -174,7 +224,11 @@ test('clipboard: paste this device’s text on the Mac, copy the Mac’s text he
   await page.waitFor(`window.__perch.demoSession.clipboard === 'just keep this' && document.getElementById('clipSheet').hidden`, { what: 'clipboard only' });
   assert.equal((await messages(page)).filter(m => m.t === 'clip-set').at(-1).paste, false);
 
-  // Copy from the Mac.
+  // Copy from the Mac: a button when the clipboard isn't shared (shared, copies come here by themselves).
+  assert.equal(await page.eval(`document.getElementById('optCopy').hidden`), true, 'shared: no button needed');
+  await page.eval(`(() => { const b = document.getElementById('optClipSync'); b.checked = false; b.dispatchEvent(new Event('change')); })()`);
+  assert.equal(await page.eval(`document.getElementById('optCopy').hidden`), false);
+  assert.match(await page.text('#clipModeHelp'), /Two clipboards/);
   await page.eval(`window.__clip.refuse = false; window.__perch.demoSession.clipboard = 'copied on the Mac — café'`);
   await menu('#optCopy');
   await page.waitFor(`window.__clip.written.length === 1`, { what: 'the Mac’s text on this device' });
@@ -187,6 +241,7 @@ test('clipboard: paste this device’s text on the Mac, copy the Mac’s text he
   assert.equal(await page.eval(`document.getElementById('clipText').value`), 'copied on the Mac — café');
   assert.deepEqual(await page.eval(`[document.getElementById('clipText').readOnly, document.getElementById('clipGo').hidden]`), [true, true]);
   await page.click('#clipClose');
+  await page.eval(`localStorage.removeItem('perch.prefs.v1')`); // sharing back on for the next tests
   assert.deepEqual(page.problems(), []);
   await page.close();
 });
@@ -232,7 +287,7 @@ test('clipboard: ⌘V pastes this device’s picture or text on the Mac, and wha
   assert.deepEqual(sent.filter(m => m.t === 'clip-set').map(m => [m.paste, m.text, m.img?.mime]), [[false, undefined, 'image/png']]);
   assert.equal(await page.eval(`atob(window.__perch.demoSession.clipboardImage).length`), 100 * 1024);
   assert.deepEqual(await keys(n), ['MetaLeft↓8', 'KeyV↓8', 'KeyV↑8', 'MetaLeft↑0'], 'pasted after the picture arrived, V never sent early');
-  await page.waitFor(`/Pasted on your Mac/.test(document.getElementById('banners').textContent)`, { what: '"Pasted on your Mac."' });
+  await page.waitFor(`/Pasted from this device/.test(document.getElementById('banners').textContent)`, { what: '"Pasted from this device."' });
 
   // Text.
   n = await count(page);
@@ -259,11 +314,32 @@ test('clipboard: ⌘V pastes this device’s picture or text on the Mac, and wha
   assert.deepEqual(await page.eval(`window.__clip.written[0]`), ['image/png', 'text/plain']);
   await page.waitFor(`/Picture copied from your Mac/.test(document.getElementById('banners').textContent)`, { what: 'the note' });
 
-  // Turned off: the Mac is told.
+  // The newest copy wins. Just copied on the Mac: ⌘V is the Mac's own paste (as copied there, formatting and all),
+  // even with something else on this device's clipboard.
+  const macOwn = async (fill, why) => {
+    const from = await count(page);
+    await page.eval(`window.__pasteKey(${fill})`);
+    // The key itself goes to the Mac (⌘ went down before it, as the real key does).
+    await page.waitFor(`window.__perch.demoMessages.slice(${from}).some(m => m.t === 'k' && m.c === 'KeyV' && !m.d && m.m === 8)`, { what: '⌘V' });
+    await sleep(PASTE_WAIT + 50);
+    assert.deepEqual((await messages(page, from)).filter(m => m.t.startsWith('clip')), [], why);
+  };
+  await macOwn(`dt => dt.setData('text/plain', 'older, on the Chromebook')`, 'the Mac copied last');
+  // Back from elsewhere (where something may have been copied): this device's clipboard counts again, unless it's
+  // still just the Mac's copy.
+  await page.eval(`window.dispatchEvent(new Event('focus'))`);
+  await macOwn(`dt => dt.setData('text/plain', 'caption')`, 'still the Mac\u2019s copy');
+  n = await count(page);
+  await page.eval(`window.__pasteKey(dt => dt.setData('text/plain', 'copied on the Chromebook since'))`);
+  await page.waitFor(`window.__perch.demoSession.clipboard === 'copied on the Chromebook since'`, { what: 'the newer copy on the Mac' });
+
+  // Turned off: the Mac is told, and ⌘V on the Mac is always the Mac's own clipboard.
   await page.eval(`window.__perch.viewer._showToolbar()`);
   await page.click('#tbMore');
   await page.click('#optClipSync');
   await page.waitFor(`window.__perch.demoSession.clipSync === false`, { what: 'sharing off' });
+  await page.eval(`window.__perch.viewer._toggleMenu(false)`);
+  await macOwn(`dt => dt.setData('text/plain', 'not shared')`, 'two clipboards');
   await page.eval(`localStorage.clear()`);
   assert.deepEqual(page.problems(), []);
   await page.close();
@@ -320,8 +396,116 @@ test('desktop: mouse moves, clicks, double clicks, right clicks and scrolling', 
   assert.equal(wheel.dy, 120);
   assert.equal(wheel.dx, 0);
   assert.ok(Math.abs(wheel.x - 0.5) < 0.001);
+
+  // Scroll speed, from More: at half, the same notch goes half as far.
+  await page.eval(`(() => { const s = document.getElementById('optScrollSpeed'); s.value = '0.5'; s.dispatchEvent(new Event('input')); })()`);
+  assert.equal(await page.text('#scrollSpeedValue'), '0.5×');
+  n = await count(page);
+  await page.mouse('mouseWheel', 640, 400, { deltaX: 0, deltaY: 120 });
+  await page.waitFor(`window.__perch.demoMessages.slice(${n}).some(m => m.t === 'w')`, { what: 'a slower scroll' });
+  assert.equal((await messages(page, n)).find(m => m.t === 'w').dy, 60);
+  await page.eval(`localStorage.removeItem('perch.prefs.v1')`);
   assert.deepEqual(page.problems(), []);
   await page.close();
+});
+
+test('touchpad pinch: ⌘+ and ⌘− on the Mac, a step at a time; Ctrl held on the keyboard still scrolls', async () => {
+  const page = await openPage(stack, demoUrl());
+  await ready(page);
+  await floatingBar(page);
+  const wheel = (dy, ctrl) => page.eval(`document.getElementById('surface').dispatchEvent(new WheelEvent('wheel',
+    { bubbles: true, cancelable: true, clientX: 640, clientY: 400, deltaY: ${dy}, ctrlKey: ${ctrl} }))`);
+  const keys = list => list.filter(m => m.t === 'k').map(m => `${m.c}${m.d ? '↓' : '↑'}`);
+  let n = await count(page);
+  for (let i = 0; i < 6; i++) await wheel(-10, true); // fingers apart: 60 px, two steps
+  assert.deepEqual(keys(await messages(page, n)), ['MetaLeft↓', 'Equal↓', 'Equal↑', 'MetaLeft↑', 'MetaLeft↓', 'Equal↓', 'Equal↑', 'MetaLeft↑']);
+  await sleep(350);
+  n = await count(page);
+  await wheel(30, true);
+  assert.deepEqual(keys(await messages(page, n)), ['MetaLeft↓', 'Minus↓', 'Minus↑', 'MetaLeft↑']);
+  assert.equal((await messages(page, n)).filter(m => m.t === 'w').length, 0, 'a pinch never scrolls');
+  // With Ctrl really held down, it's Ctrl and the wheel.
+  await page.eval(`document.getElementById('surface').focus()`);
+  await page.send('Input.dispatchKeyEvent', { type: 'rawKeyDown', key: 'Control', code: 'ControlLeft', windowsVirtualKeyCode: 17, modifiers: 2 });
+  n = await count(page);
+  await wheel(30, true);
+  await page.waitFor(`window.__perch.demoMessages.slice(${n}).some(m => m.t === 'w')`, { what: 'a scroll' });
+  await page.send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Control', code: 'ControlLeft', windowsVirtualKeyCode: 17 });
+  assert.deepEqual(page.problems(), []);
+  await page.close();
+});
+
+test('remapping keys: Alt on this keyboard is ⌃ Control on the Mac, chosen by pressing it', async () => {
+  const page = await openPage(stack, demoUrl());
+  await ready(page);
+  await page.eval(`window.__perch.viewer._openRemap()`);
+  assert.equal(await page.eval(`document.getElementById('remapEmpty').hidden`), false);
+  await page.click('#remapAdd');
+  assert.match(await page.text('#remapAdd'), /Press the key now/);
+  await page.send('Input.dispatchKeyEvent', { type: 'rawKeyDown', key: 'Alt', code: 'AltLeft', windowsVirtualKeyCode: 18, modifiers: 1 });
+  await page.send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Alt', code: 'AltLeft', windowsVirtualKeyCode: 18 });
+  assert.equal(await page.eval(`document.querySelector('#remapList select[data-from="AltLeft"]').value`), 'AltLeft', 'starts as itself');
+  await page.eval(`(() => { const s = document.querySelector('#remapList select[data-from="AltLeft"]'); s.value = 'ControlLeft'; s.dispatchEvent(new Event('change')); })()`);
+  assert.match(await page.text('#remapList b'), /^(Alt|\u2325 Option)$/, 'named as on this keyboard');
+  await page.shot('viewer-remap-keys');
+  assert.deepEqual(await page.eval(`JSON.parse(localStorage.getItem('perch.prefs.v1')).keyRemap`), { AltLeft: 'ControlLeft' });
+  await page.click('#remapDone');
+  // Alt+C here is ⌃C there: Control down, C with the Control bit, then both up.
+  await page.eval(`document.getElementById('surface').focus()`);
+  const n = await count(page);
+  await page.send('Input.dispatchKeyEvent', { type: 'rawKeyDown', key: 'Alt', code: 'AltLeft', windowsVirtualKeyCode: 18, modifiers: 1 });
+  await page.send('Input.dispatchKeyEvent', { type: 'rawKeyDown', key: 'c', code: 'KeyC', windowsVirtualKeyCode: 67, modifiers: 1 });
+  await page.send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'c', code: 'KeyC', windowsVirtualKeyCode: 67, modifiers: 1 });
+  await page.send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Alt', code: 'AltLeft', windowsVirtualKeyCode: 18 });
+  const sent = (await messages(page, n)).filter(m => m.t === 'k').map(m => [m.c, m.k, m.d, m.m]);
+  assert.deepEqual(sent, [['ControlLeft', 'Control', true, 2], ['KeyC', 'c', true, 2], ['KeyC', 'c', false, 2], ['ControlLeft', 'Control', false, 0]]);
+  await page.eval(`localStorage.removeItem('perch.prefs.v1')`);
+  assert.deepEqual(page.problems(), []);
+  await page.close();
+});
+
+test('keys bar: a button that types text, new lines as return', async () => {
+  const page = await openPage(stack, demoUrl());
+  await ready(page);
+  await page.eval(`window.__perch.viewer._openKeysEditor()`);
+  await page.eval(`(() => { document.getElementById('keTextBody').value = 'hi there\\nls -la'; document.getElementById('keTextName').value = 'Hi';
+    document.getElementById('keTextAdd').click(); })()`);
+  await page.shot('viewer-keys-text-button');
+  const id = await page.eval(`window.__perch.viewer.bar.find(id => id.startsWith('t:'))`);
+  assert.ok(id, 'on the bar');
+  assert.equal(await page.eval(`document.querySelector('#keysList [data-key="${id}"]').textContent`), 'Hi');
+  assert.deepEqual(await page.eval(`JSON.parse(localStorage.getItem('perch.prefs.v1')).customKeys`), [{ text: 'hi there\nls -la', name: 'Hi' }]);
+  await page.eval(`window.__perch.viewer._closeKeysEditor()`);
+  const n = await count(page);
+  await page.eval(`document.querySelector('#keysList [data-key="${id}"]').click()`);
+  const sent = (await messages(page, n)).filter(m => m.t === 'txt' || m.t === 'k').map(m => (m.t === 'txt' ? m.s : `${m.c}${m.d ? '↓' : '↑'}`));
+  assert.deepEqual(sent, ['hi there', 'Enter↓', 'Enter↑', 'ls -la']);
+  await page.eval(`localStorage.removeItem('perch.prefs.v1')`);
+  assert.deepEqual(page.problems(), []);
+  await page.close();
+});
+
+test('a dropped connection: the card counts down and reconnects by itself, unless stopped', async () => {
+  const page = await openPage(stack, demoUrl());
+  await ready(page);
+  const end = `window.__perch.viewer.ended({ title: 'Connection lost', body: 'The network dropped.' },
+    { canReconnect: true, auto: true, onAuto: () => { window.__auto = (window.__auto || 0) + 1; } })`;
+  await page.eval(end);
+  assert.equal(await page.eval(`document.getElementById('endedAuto').hidden`), false);
+  assert.match(await page.text('#endedAutoText'), /Reconnecting by itself in 3/);
+  await page.shot('viewer-auto-reconnect');
+  await page.waitFor(`window.__auto === 1`, { what: 'the reconnect', timeoutMs: 6000 });
+  await page.close();
+
+  // "Don't" stops it; a session the Mac ended on purpose never counts down.
+  const again = await openPage(stack, demoUrl());
+  await ready(again);
+  await again.eval(end);
+  await again.eval(`document.getElementById('endedAutoStop').click()`);
+  await sleep(4000);
+  assert.equal(await again.eval(`window.__auto ?? 0`), 0);
+  assert.equal(await again.eval(`document.getElementById('endedAuto').hidden`), true);
+  await again.close();
 });
 
 test('desktop: keys go to the Mac with the protocol\'s code, key and modifier bits; focus loss releases them', async () => {
@@ -607,9 +791,12 @@ test('Windows keyboard: "Ctrl acts as ⌘" is on by default and swaps Control an
   await page.waitFor(`window.__perch.demoMessages.slice(${n}).filter(m => m.t === 'k').length >= 4`);
   assert.deepEqual((await messages(page, n)).filter(m => m.t === 'k').map(m => `${m.c}${m.d ? '↓' : '↑'}${m.m}`),
     ['MetaLeft↓8', 'KeyC↓8', 'KeyC↑8', 'MetaLeft↑0'], 'Ctrl+C arrives as ⌘C');
-  // Turn it off in the More menu: Control is Control again.
+  // Turn it off in More › Remap keys: Control is Control again. (More shows that it's on.)
   await page.click('#tbMore');
+  assert.match(await page.text('#remapSummary'), /Ctrl acts as \u2318/);
+  await page.click('#optRemap');
   await page.click('#optSwap');
+  await page.click('#remapDone');
   await page.click(null, { x: 640, y: 400 });
   n = await count(page);
   await page.keyDown('Control', 'ControlLeft', 2);
@@ -875,22 +1062,35 @@ test('desktop: the toolbar on any edge, chosen keys, swipes, a hidden pointer an
     'F5↓0', 'F5↑0', 'MetaLeft↓8', 'KeyK↓8', 'KeyK↑8', 'MetaLeft↑0']);
   await page.shot('viewer-keysbar-chosen');
 
-  // The Mac's own controls: volume and play/pause go as special keys, not shortcuts.
+  // The Mac's own controls: brightness and the keyboard light go as special keys, not shortcuts (no sound keys).
   await page.click('#keysEdit');
   assert.ok(await page.eval(`[...document.querySelectorAll('#keysGroups h3, #keysGroups legend, #keysGroups .ke-group')].some(e => /Mac controls/.test(e.textContent))`),
     'a "Mac controls" group in the chooser');
   await page.eval(`(() => { for (const l of document.querySelectorAll('#keysGroups .ke-item')) {
-    const b = l.querySelector('b').textContent; if (b === 'Vol +' || b === '⏯') l.querySelector('input').click(); } })()`);
+    const b = l.querySelector('b').textContent; if (b === 'Bright +' || b === 'Keys light +') l.querySelector('input').click(); } })()`);
   await page.click('#keysEditorDone');
   n = await count(page);
-  await page.click('#keysBar [data-key="volumeUp"]');
-  await page.click('#keysBar [data-key="playPause"]');
+  await page.click('#keysBar [data-key="brightnessUp"]');
+  await page.click('#keysBar [data-key="keyboardLightUp"]');
   await page.waitFor(`window.__perch.demoMessages.slice(${n}).filter(m => m.t === 'sys').length >= 2`, { what: 'special keys' });
-  assert.deepEqual((await messages(page, n)).filter(m => m.t === 'sys' || m.t === 'k').map(m => m.t === 'sys' ? m.k : m.c), ['volumeUp', 'playPause']);
+  assert.deepEqual((await messages(page, n)).filter(m => m.t === 'sys' || m.t === 'k').map(m => m.t === 'sys' ? m.k : m.c), ['brightnessUp', 'keyboardLightUp']);
+  assert.ok(!(await page.eval(`[...document.querySelectorAll('#keysGroups .ke-item b')].some(b => /Vol|Mute|⏯|⏭|⏮/.test(b.textContent))`)),
+    'no volume, mute or media keys to choose');
 
-  // A two-finger swipe sideways on a touchpad: ⌘ held, Tab pressed (the app switcher), ⌘ let go a moment later.
-  n = await count(page);
+  // Two fingers sideways on a touchpad scroll sideways, as on a Mac.
   const mid = { x: surf.left + surf.width / 2, y: surf.top + surf.height / 2 };
+  n = await count(page);
+  for (let i = 0; i < 8; i++) { await page.mouse('mouseWheel', mid.x, mid.y, { deltaX: 40, deltaY: 0 }); await sleep(16); }
+  await page.waitFor(`window.__perch.demoMessages.slice(${n}).some(m => m.t === 'w')`, { what: 'a sideways scroll' });
+  await sleep(300); // every scroll sent before the next part counts
+  const scrolled = (await messages(page, n)).filter(m => m.t === 'k' || m.t === 'w');
+  assert.ok(scrolled.length && scrolled.every(m => m.t === 'w' && m.dx > 0), 'scrolls, no keys');
+  assert.equal(await page.eval(`document.getElementById('padSwipeWrap').hidden`), false);
+  assert.equal(await page.eval(`document.getElementById('swipeWrap').hidden`), true, 'no touch screen here');
+
+  // Chosen in More: the app switcher. ⌘ held, Tab pressed, ⌘ let go a moment later.
+  await page.eval(`(() => { const s = document.getElementById('optPadSwipe'); s.value = 'apps'; s.dispatchEvent(new Event('change')); })()`);
+  n = await count(page);
   for (let i = 0; i < 8; i++) { await page.mouse('mouseWheel', mid.x, mid.y, { deltaX: 40, deltaY: 0 }); await sleep(16); }
   await page.waitFor(`window.__perch.demoMessages.slice(${n}).some(m => m.t === 'k' && m.c === 'MetaLeft' && !m.d)`, { what: '⌘ let go', timeoutMs: 3000 });
   const sw = (await messages(page, n)).filter(m => m.t === 'k' || m.t === 'w');
@@ -909,35 +1109,6 @@ test('desktop: the toolbar on any edge, chosen keys, swipes, a hidden pointer an
   assert.notEqual(await page.eval(`getComputedStyle(document.getElementById('surface')).cursor`), 'none');
   assert.deepEqual((await messages(page, n)).filter(m => m.t === 'k').map(m => `${m.c}${m.d ? '↓' : '↑'}`), ['Escape↓', 'Escape↑']);
   await page.eval(`localStorage.removeItem('perch.prefs.v1')`); // the next tests start from the usual
-  assert.deepEqual(page.problems(), []);
-  await page.close();
-});
-
-// A bar at the bottom that hides itself: it comes back only when the mouse touches the very edge, with no tab in the
-// way of clicks, and with the keys bar showing it sits on top of the keys bar rather than over it.
-test('the bar at the bottom, hiding itself: back at the very edge only, and above the keys bar', async () => {
-  const page = await openPage(stack, demoUrl({ log: '0' }));
-  await ready(page);
-  const on = () => page.eval(`document.getElementById('viewer').classList.contains('tb-on')`);
-  await page.eval(`(() => { const v = window.__perch.viewer; v.prefs.set('tbEdge', 'bottom'); v.prefs.set('tbAutoHide', true);
-    document.getElementById('optEdge').value = 'bottom'; v._placeToolbar(); v._showToolbar(); })()`);
-  await page.click('#tbKeys');
-  await page.waitFor(`!document.getElementById('keysBar').hidden`, { what: 'the keys bar' });
-  await sleep(300);
-  const rect = id => page.eval(`(() => { const b = document.getElementById('${id}').getBoundingClientRect(); return { top: b.top, bottom: b.bottom }; })()`);
-  const tb = await rect('toolbar'), keys = await rect('keysBar');
-  assert.ok(tb.bottom <= keys.top + 1, `the bar sits above the keys bar: ${JSON.stringify({ tb, keys })}`);
-  assert.equal(await page.eval(`getComputedStyle(document.getElementById('handle')).display`), 'none', 'no tab with a mouse');
-  await page.shot('viewer-bar-bottom-keys');
-  // Hidden: the mouse near (but not at) the bottom leaves it hidden; the very edge brings it back.
-  await page.eval(`window.__perch.viewer._hideToolbar(true)`);
-  assert.equal(await on(), false);
-  const H = await page.eval('innerHeight');
-  await page.mouse('mouseMoved', 640, H - 30);
-  await sleep(150);
-  assert.equal(await on(), false, '30px from the edge: still hidden');
-  await page.mouse('mouseMoved', 640, H - 1);
-  await page.waitFor(`document.getElementById('viewer').classList.contains('tb-on')`, { what: 'the bar back at the edge' });
   assert.deepEqual(page.problems(), []);
   await page.close();
 });
@@ -999,4 +1170,33 @@ test('picture shape: whole, fill (slides after the pointer) and stretch, on a 4:
   await sleep(200);
   assert.ok(await phone.eval('window.__perch.viewer.pan.x') < before, 'dragged right: the left part comes into view');
   assert.deepEqual((await messages(phone, n)).filter(m => m.t === 'w' || m.t === 'b'), [], 'no scrolling or clicks on the Mac');
+});
+
+// A bar at the bottom that hides itself: it comes back only when the mouse touches the very edge, with no tab in the
+// way of clicks, and with the keys bar showing it sits on top of the keys bar rather than over it.
+test('the bar at the bottom, hiding itself: back at the very edge only, and above the keys bar', async () => {
+  const page = await openPage(stack, demoUrl({ log: '0' }));
+  await ready(page);
+  const on = () => page.eval(`document.getElementById('viewer').classList.contains('tb-on')`);
+  await page.eval(`(() => { const v = window.__perch.viewer; v.prefs.set('tbEdge', 'bottom'); v.prefs.set('tbAutoHide', true);
+    document.getElementById('optEdge').value = 'bottom'; v._placeToolbar(); v._showToolbar(); })()`);
+  await page.click('#tbKeys');
+  await page.waitFor(`!document.getElementById('keysBar').hidden`, { what: 'the keys bar' });
+  await sleep(300);
+  const rect = id => page.eval(`(() => { const b = document.getElementById('${id}').getBoundingClientRect(); return { top: b.top, bottom: b.bottom }; })()`);
+  const tb = await rect('toolbar'), keys = await rect('keysBar');
+  assert.ok(tb.bottom <= keys.top + 1, `the bar sits above the keys bar: ${JSON.stringify({ tb, keys })}`);
+  assert.equal(await page.eval(`getComputedStyle(document.getElementById('handle')).display`), 'none', 'no tab with a mouse');
+  await page.shot('viewer-bar-bottom-keys');
+  // Hidden: the mouse near (but not at) the bottom leaves it hidden; the very edge brings it back.
+  await page.eval(`window.__perch.viewer._hideToolbar(true)`);
+  assert.equal(await on(), false);
+  const H = await page.eval('innerHeight');
+  await page.mouse('mouseMoved', 640, H - 30);
+  await sleep(150);
+  assert.equal(await on(), false, '30px from the edge: still hidden');
+  await page.mouse('mouseMoved', 640, H - 1);
+  await page.waitFor(`document.getElementById('viewer').classList.contains('tb-on')`, { what: 'the bar back at the edge' });
+  assert.deepEqual(page.problems(), []);
+  await page.close();
 });

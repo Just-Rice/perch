@@ -4,7 +4,7 @@
 //     Backspace, Enter, Tab and arrows);
 //   - the keys bar: sticky ⌘ ⌥ ⌃ ⇧, Esc, Tab, arrows and a few Mac shortcuts.
 // Our own controls (the toolbar, its menus) keep their keys.
-import { keyMessage, HeldKeys, pressMessages, SHORTCUTS, charToKey, textMessages, SHIFT, META } from './keys.js';
+import { keyMessage, keyMap, isModifierCode as isModifier, HeldKeys, pressMessages, SHORTCUTS, charToKey, textMessages, SHIFT, META } from './keys.js';
 
 const OWN_KEYS = new Set(['Backspace', 'Enter', 'Tab', 'Escape', 'ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'Delete', 'Home', 'End', 'PageUp', 'PageDown']);
 
@@ -15,9 +15,11 @@ export class KeyboardInput {
   // shortcut(id): what a keys bar button with data-key="id" presses ({code, key, m}), or null.
   // onPasteKey(): ⌘V (Ctrl+V with the keys swapped) was pressed; true means the viewer pastes this device's clipboard
   // on the Mac itself, so the key is held back and the browser's own paste event is let through.
-  constructor({ surface, softkbd, keysBar, session, swapCtrlCmd, enabled = () => true, onActivity = () => {}, shortcut = id => SHORTCUTS[id],
-    onPasteKey = () => false }) {
-    Object.assign(this, { surface, softkbd, keysBar, session, swapCtrlCmd, enabled, onActivity, shortcut, onPasteKey });
+  // remap(): the person's own remapped keys ({code: code}, ui/prefs.js keyRemap), on top of swapCtrlCmd().
+  constructor({ surface, softkbd, keysBar, session, swapCtrlCmd, remap = () => ({}), enabled = () => true, onActivity = () => {},
+    shortcut = id => SHORTCUTS[id], onPasteKey = () => false }) {
+    Object.assign(this, { surface, softkbd, keysBar, session, swapCtrlCmd, remap, enabled, onActivity, shortcut, onPasteKey });
+    this.down = new Set(); // this keyboard's keys held down now (its own codes, before any remapping)
     this.heldBackV = false;
     this.held = new HeldKeys();
     this.sticky = 0;       // modifier bits latched on the keys bar
@@ -72,6 +74,7 @@ export class KeyboardInput {
 
   // Lets go of every key and button on the Mac (the viewer lost focus, so it would never see them come back up).
   releaseAll() {
+    this.down.clear();
     if (this.held.size || this.sticky) this.session.sendInput({ t: 'rel' });
     this.held.clear();
     this._setSticky(0);
@@ -79,7 +82,13 @@ export class KeyboardInput {
 
   // --- real keyboard ---
 
+  // Is Control held down on this keyboard itself (not a pinch, which browsers report as Ctrl and the wheel)?
+  ctrlHeld() { return this.down.has('ControlLeft') || this.down.has('ControlRight'); }
+
   _key(e) {
+    if (e.code) {
+      if (e.type === 'keydown') this.down.add(e.code); else this.down.delete(e.code);
+    }
     if (!this.enabled()) return;
     const target = e.target;
     const inSoft = target === this.softkbd;
@@ -88,8 +97,12 @@ export class KeyboardInput {
     // In the text box, letters from a phone keyboard come through as text (beforeinput); a physical keyboard
     // attached to the tablet reports real key codes, so those, and the special keys, go as keys.
     if (inSoft && !e.code && !OWN_KEYS.has(e.key)) return;
-    const msg = keyMessage(e, { swapCtrlCmd: this.swapCtrlCmd() });
-    if (!msg) return;
+    const map = keyMap({ swapCtrlCmd: this.swapCtrlCmd(), remap: this.remap() });
+    const msg = keyMessage(e, { map, held: this.down });
+    if (!msg) {
+      if (map[e.code] === '') e.preventDefault(); // a key turned off does nothing here either
+      return;
+    }
     // Paste: the browser's paste event (with this device's clipboard, pictures too) follows, if not prevented.
     if (msg.c === 'KeyV' && msg.d && msg.m === META && !inSoft && !this.sticky && (e.ctrlKey || e.metaKey) && !e.altKey &&
         this.onPasteKey()) {
@@ -160,6 +173,14 @@ export class KeyboardInput {
     for (const m of textMessages(s)) this.session.sendInput(m);
   }
 
+  // A keys bar text button: its text, typed on the Mac whatever keys are latched; each new line is a press of return.
+  _typeText(text) {
+    text.split('\n').forEach((line, i) => {
+      if (i) for (const m of pressMessages('Enter', 'Enter', 0)) this.session.sendInput(m);
+      for (const m of textMessages(line)) this.session.sendInput(m);
+    });
+  }
+
   // --- keys bar ---
 
   _keysBarClick(e) {
@@ -186,6 +207,7 @@ export class KeyboardInput {
   _press(s) {
     // One of the Mac's special keys (volume, brightness, media): the Mac app presses it itself.
     if (s.sys) this.session.sendInput({ t: 'sys', k: s.sys });
+    else if (s.text !== undefined) this._typeText(s.text);
     else for (const m of pressMessages(s.code, s.key, s.m | this.sticky)) this.session.sendInput(m);
     this._setSticky(0);
   }
@@ -198,4 +220,3 @@ export class KeyboardInput {
   }
 }
 
-const isModifier = code => /^(Shift|Control|Alt|Meta)(Left|Right)$/.test(code) || code === 'CapsLock';

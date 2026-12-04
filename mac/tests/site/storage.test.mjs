@@ -167,3 +167,32 @@ test('Prefs: defaults depend on the keyboard; saved values are checked', () => {
   assert.equal(new Prefs({ storage: st }).get('quality'), 'sharp');
   assert.doesNotThrow(() => new Prefs({ storage: memStorage({ throwOn: 'getset' }) }).set('volume', 0.5));
 });
+
+test('Prefs: each Mac keeps its own quality, shape and speeds; a new Mac starts from the last choice', () => {
+  const st = memStorage();
+  const p = new Prefs({ storage: st });
+  p.useMac('A');
+  p.set('quality', 'sharp');
+  p.set('scrollSpeed', 2);
+  p.set('swipe', 'tabs'); // not one of a Mac's own: the same everywhere
+  p.useMac('B');
+  assert.equal(p.get('quality'), 'sharp', 'a Mac with no choices starts from the last one');
+  p.set('quality', 'smooth');
+  p.set('scrollSpeed', 9);
+  assert.equal(p.get('scrollSpeed'), 9);
+  const q = new Prefs({ storage: st });
+  q.useMac('A');
+  assert.deepEqual([q.get('quality'), q.get('scrollSpeed'), q.get('swipe')], ['sharp', 2, 'tabs']);
+  q.useMac('B');
+  assert.deepEqual([q.get('quality'), q.get('scrollSpeed')], ['smooth', 3], 'checked when loaded');
+  q.useMac('C');
+  assert.equal(q.get('quality'), 'smooth');
+  q.useMac(null);
+  assert.equal(q.get('quality'), 'smooth');
+  // A broken save of the Macs' choices is ignored.
+  st.setItem(PREFS_KEY, JSON.stringify({ macs: 'nope', quality: 'sharp' }));
+  const r = new Prefs({ storage: st });
+  r.useMac('A');
+  assert.equal(r.get('quality'), 'sharp');
+  assert.doesNotThrow(() => r.set('shape', 'fill'));
+});

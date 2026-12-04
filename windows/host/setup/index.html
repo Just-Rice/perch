@@ -92,6 +92,100 @@
       </div>
     </section>
 
+    <!-- ============================== Setup guide ============================== -->
+    <!-- One step at a time, for anyone setting Roost up for the first time (sections/wizard.js). It opens by itself
+         until a device is paired. The authenticator, pairing and power cards are the real ones, moved in while their
+         step shows and put back after. -->
+    <section class="view" id="setup" aria-labelledby="setupTitle" hidden>
+      <header class="view-head">
+        <h1 id="setupTitle" tabindex="-1">Set up Roost</h1>
+        <p class="muted">A few steps, one at a time. Keep your phone nearby: it takes about 5 minutes.</p>
+      </header>
+      <ol class="wiz-progress" id="wizProgress" aria-label="Setup steps">
+        <li data-step="welcome"><span class="wiz-dot" aria-hidden="true"></span><span>Start</span></li>
+        <li data-step="app"><span class="wiz-dot" aria-hidden="true"></span><span>Get the app</span></li>
+        <li data-step="totp"><span class="wiz-dot" aria-hidden="true"></span><span>Add Roost to it</span></li>
+        <li data-step="pair"><span class="wiz-dot" aria-hidden="true"></span><span>Pair your phone</span></li>
+        <li data-step="ready"><span class="wiz-dot" aria-hidden="true"></span><span>Ready</span></li>
+      </ol>
+      <section class="card wiz" aria-labelledby="wizTitle">
+        <p class="small muted" id="wizCount"></p>
+        <h2 id="wizTitle" tabindex="-1"></h2>
+
+        <div class="wiz-step" data-step="welcome" data-title="Welcome to Roost">
+          <p class="wiz-lead">Roost lets you use this PC from your phone, a tablet or another computer: you see its screen
+            and use its mouse and keyboard, from anywhere.</p>
+          <p>Here's what you'll do:</p>
+          <ol class="how">
+            <li>Put a free <b>authenticator app</b> on your phone.</li>
+            <li>Connect that app to Roost, by scanning a code on this screen.</li>
+            <li>Pair your phone with this PC, by scanning one more code.</li>
+          </ol>
+          <div class="note warn"><svg class="i" aria-hidden="true"><use href="#i-alert"/></svg><span><b>Only set Roost up for
+            yourself.</b> If someone called, messaged or emailed you and told you to install Roost, stop here: it's a
+            scam. Don't scan anything, and uninstall Roost from <a href="#zoneCard">About</a>.</span></div>
+        </div>
+
+        <div class="wiz-step" data-step="app" data-title="Put an authenticator app on your phone" hidden>
+          <p class="wiz-lead">Each time you connect, Roost asks for a 6-digit code from this app as well as your phone's
+            Face ID, fingerprint or screen lock. So even someone holding your phone can't get in.</p>
+          <ol class="how">
+            <li>On your phone, open the <b>App Store</b> (iPhone) or the <b>Play Store</b> (Android).</li>
+            <li>Search for <b>Microsoft Authenticator</b> and install it. It's free.</li>
+            <li>Open it. If it asks you to sign in or to back up, you can skip that.</li>
+          </ol>
+          <p class="small muted">Already have Google Authenticator, 1Password or the Passwords app on an iPhone? Any of
+            those works too.</p>
+        </div>
+
+        <div class="wiz-step" data-step="totp" data-title="Add Roost to the app" hidden>
+          <p class="wiz-lead">Using Microsoft Authenticator? Tap <b>+</b>, then <b>Other account</b>, and point your phone
+            at this code.</p>
+          <div class="wiz-slot" data-card="totpCard"></div>
+        </div>
+
+        <div class="wiz-step" data-step="pair" data-title="Pair your phone" hidden>
+          <p class="wiz-lead">Point your phone's <b>Camera</b> at this code and tap the link that appears. Your phone does
+            the rest. When it's paired, press <b>Next</b> here.</p>
+          <div class="wiz-slot" data-card="pairCard"></div>
+        </div>
+
+        <div class="wiz-step" data-step="ready" data-title="You're ready" hidden>
+          <p class="wiz-lead">Your phone is paired. To use this PC from it, open this page on your phone and sign in:</p>
+          <div class="qr-wrap">
+            <div class="qr" id="wizConnectQr"></div>
+            <div class="qr-side">
+              <p class="wiz-url" id="wizConnectUrl"></p>
+              <ol class="how">
+                <li>Scan the code, or type the address into your phone's browser.</li>
+                <li>Sign in with Face ID, a fingerprint or your screen lock, then the 6-digit code.</li>
+                <li>Add the page to your home screen: next time it's one tap.</li>
+              </ol>
+            </div>
+          </div>
+          <p>Roost can only be reached while this PC is on and awake. These keep it ready:</p>
+          <div class="wiz-slot" data-card="settingsCard"></div>
+          <details class="wiz-more">
+            <summary>Later, if you need them</summary>
+            <ul class="how">
+              <li><b>Can't connect from school or work Wi-Fi?</b> Some strict networks block Roost. A relay gets
+                through: <a href="#network">Network</a>.</li>
+              <li><b>Want to use Task Manager or installers from your phone?</b> Turn on
+                <a href="#adminCard">Control admin apps</a>.</li>
+              <li><b>Another phone or tablet?</b> Pair it from <a href="#devices">Devices</a>.</li>
+            </ul>
+          </details>
+        </div>
+
+        <div class="wiz-foot">
+          <button type="button" class="btn quiet" id="wizBack">Back</button>
+          <span class="small muted" id="wizWait" role="status"></span>
+          <button type="button" class="btn primary" id="wizNext">Next</button>
+        </div>
+      </section>
+      <p class="small muted wiz-leave"><a href="#home" id="wizLeave">Leave the guide and see everything</a></p>
+    </section>
+
     <!-- ============================== Home ============================== -->
     <section class="view" id="home" aria-labelledby="homeTitle">
       <h1 class="sr-only" id="homeTitle" tabindex="-1">Home</h1>
@@ -171,7 +265,10 @@
             <h2 id="hSetup">Get set up</h2>
             <p class="muted small" id="stepsProgress">0 of 4 done</p>
           </div>
-          <button type="button" class="btn quiet small" id="stepsHideBtn" aria-controls="setupCard" hidden>Hide</button>
+          <span class="setup-actions">
+            <a class="btn primary small" href="#setup" id="stepsGuideBtn">Guided setup</a>
+            <button type="button" class="btn quiet small" id="stepsHideBtn" aria-controls="setupCard" hidden>Hide</button>
+          </span>
         </div>
         <div class="bar" aria-hidden="true"><i id="stepsBar"></i></div>
         <ol class="stepper">

@@ -271,7 +271,13 @@ test('Control Center: every flow in a real browser', { skip: !existsSync(CHROME)
   await t.test('the page loads on Home, with the PC\'s name, its state and the setup steps', async () => {
     await page.navigate(srv.url);
     await waitFor(page, `document.getElementById('pcName').textContent === 'amber-otter-4821'`);
+    // The first visit, with nothing set up, opens the setup guide; everything else is a click away.
+    await waitFor(page, `document.querySelector('.view:not([hidden])').id === 'setup'`, 'the setup guide');
+    assert.equal(await text(page, '#wizTitle'), 'Welcome to Roost');
+    await click(page, '#wizLeave');
+    await waitFor(page, `document.querySelector('.view:not([hidden])').id === 'home'`, 'Home');
     assert.equal(await view(page), 'home');
+    assert.equal(await visible(page, '#stepsGuideBtn'), true, 'the guide is offered from Home');
     assert.equal(await text(page, '#statePillText'), 'Needs setup');
     assert.equal(await text(page, '#heroState'), 'Needs setup');
     assert.equal(await text(page, '#sidePcName'), 'amber-otter-4821');
@@ -1305,4 +1311,80 @@ test('Control Center against the real host process', { skip: !existsSync(CHROME)
     assert.deepEqual(refusals, ['/api/siteAdd', '/api/siteAdd', '/api/siteAdd']);
     assert.doesNotMatch(host.log, /uncaught exception|unhandled rejection|ERROR/);
   });
+});
+
+// The setup guide on its own: a first run, start to finish, the way someone new to Roost goes through it.
+test('Control Center: the setup guide, one step at a time', { skip: !existsSync(CHROME) && 'Google Chrome is not installed', timeout: 120_000 }, async (t) => {
+  const { controller, mock } = await createMockController({ test: true });
+  const srv = await startSetupServer({ controller });
+  const chrome = await launchChrome();
+  t.after(async () => {
+    await chrome.close().catch(() => {});
+    await srv.close().catch(() => {});
+  });
+  const tab = await openPage(chrome, `http://127.0.0.1:${srv.port}`);
+  const { page } = tab;
+  const step = () => evaluate(page, `document.querySelector('#setup .wiz-step:not([hidden])').dataset.step`);
+  const nextDisabled = () => evaluate(page, `document.getElementById('wizNext').disabled`);
+
+  await page.navigate(srv.url);
+  await waitFor(page, `document.querySelector('.view:not([hidden])').id === 'setup'`, 'the guide opens by itself');
+  assert.equal(await step(), 'welcome');
+  assert.equal(await text(page, '#wizCount'), 'Step 1 of 5');
+  assert.match(await text(page, '#setup .wiz-step[data-step=welcome] .note.warn'), /it's a\s+scam/);
+  assert.equal(await visible(page, '#wizBack'), false);
+  await shootAll(page, '30-guide-welcome', { fullPage: true });
+
+  await click(page, '#wizNext');
+  assert.equal(await step(), 'app');
+  assert.match(await text(page, '#setup'), /Microsoft Authenticator/);
+  assert.equal(await text(page, '#wizNext'), 'I have the app');
+  await click(page, '#wizNext');
+
+  // The authenticator card, borrowed: its code is already showing, and the guide waits for it to be confirmed.
+  assert.equal(await step(), 'totp');
+  await waitFor(page, `!!document.querySelector('#setup .wiz-slot #totpCard #totpQr svg')`, 'the QR code, in the guide');
+  assert.equal(await nextDisabled(), true);
+  assert.match(await text(page, '#wizWait'), /Waiting for the 6-digit code/);
+  await shootAll(page, '31-guide-authenticator', { fullPage: true });
+  const secret = fromBase32((await text(page, '#totpSecret')).replace(/\s/g, ''));
+  await type(page, '#totpCode', totp(secret));
+  await click(page, '#totpConfirmBtn');
+  await waitFor(page, `!document.getElementById('wizNext').disabled`, 'Next, once the app is set up');
+  assert.equal(await evaluate(page, 'document.activeElement.id'), 'wizNext', 'the next step is one press away');
+  await click(page, '#wizNext');
+
+  // Pairing starts by itself; the phone finishing it lets the guide go on.
+  assert.equal(await step(), 'pair');
+  await waitFor(page, `!!document.querySelector('#setup #pairCard #pairQr svg')`, 'the pairing code, in the guide');
+  assert.equal(mock.callsOf('pairStart').length, 1);
+  assert.equal(await nextDisabled(), true);
+  await shootAll(page, '32-guide-pairing', { fullPage: true });
+  mock.completePairing('Safari on iPhone');
+  await waitFor(page, `!document.getElementById('wizNext').disabled`, 'Next, once paired');
+  assert.match(await text(page, '#wizWait'), /Paired/);
+  await click(page, '#wizNext');
+
+  // Ready: where to sign in (a QR code of the official page), and the startup and power switches.
+  assert.equal(await step(), 'ready');
+  await checkQr(page, '#wizConnectQr', CONNECT_URL);
+  assert.equal(await text(page, '#wizConnectUrl'), CONNECT_URL);
+  assert.equal(await evaluate(page, `!!document.querySelector('#setup #settingsCard #setKeepAwake')`), true);
+  await shootAll(page, '33-guide-ready', { fullPage: true });
+
+  // Back goes back; the cards always return to their own sections when the guide moves on or closes.
+  await click(page, '#wizBack');
+  assert.equal(await step(), 'pair');
+  assert.equal(await nextDisabled(), false, 'already paired: no waiting');
+  await click(page, '#wizNext');
+  await click(page, '#wizNext');
+  await waitFor(page, `document.querySelector('.view:not([hidden])').id === 'home'`, 'Finish goes Home');
+  assert.equal(await evaluate(page, `['totpCard', 'pairCard', 'settingsCard'].map(id => document.getElementById(id).closest('.view').id).join()`),
+    'security,devices,pc');
+  assert.equal(await text(page, '#stepsProgress'), '2 of 4 done · the rest is optional');
+  // Set up now: a new visit opens Home, not the guide.
+  await page.navigate(srv.url);
+  await waitFor(page, `document.getElementById('pcName').textContent === 'amber-otter-4821'`);
+  assert.equal(await view(page), 'home');
+  await checkCleanConsole(page, tab, `http://127.0.0.1:${srv.port}`, []);
 });

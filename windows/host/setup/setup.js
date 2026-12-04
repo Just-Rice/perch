@@ -22,6 +22,7 @@ import { session } from './sections/session.js';
 import { activity } from './sections/activity.js';
 import { about } from './sections/about.js';
 import { restart } from './sections/restart.js';
+import { wizard } from './sections/wizard.js';
 import { startEmbers } from './lib/ember.js';
 
 let state = null;
@@ -61,7 +62,7 @@ const ctx = {
 };
 
 const parts = [nav, hero, home, restart, admin, totp, pairing, devices, backup, guest, relay, workerRelay, sites,
-  settings, session, activity, about].map(make => make(ctx));
+  settings, session, activity, about, wizard].map(make => make(ctx));
 
 function apply(next) {
   if (!next || typeof next !== 'object' || gone) return;

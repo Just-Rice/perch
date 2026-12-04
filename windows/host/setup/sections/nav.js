@@ -3,7 +3,8 @@
 // event from inside it, or calls ctx.go(id): the right section is shown before the card scrolls into view.
 import { $, setText, show } from '../lib/dom.js';
 
-export const VIEWS = ['home', 'devices', 'security', 'network', 'pc', 'about'];
+// 'setup' is the setup guide (sections/wizard.js): not in the sidebar, reached from Home or on the first visit.
+export const VIEWS = ['setup', 'home', 'devices', 'security', 'network', 'pc', 'about'];
 const VIEW_KEY = 'roost-cc-view';
 
 function remember(key, value) { try { sessionStorage.setItem(key, value); } catch { /* private window: fine */ } }
@@ -25,6 +26,7 @@ export function nav(ctx) {
       remember(VIEW_KEY, id);
       document.body.dataset.view = id;
       if (scroll) window.scrollTo({ top: 0 });
+      document.dispatchEvent(new CustomEvent('roost:view', { detail: id }));
     }
     // For keyboard and screen reader users: the new section's heading, so reading starts there.
     if (focus) $(`${id}Title`).focus({ preventScroll: true });
@@ -69,6 +71,8 @@ export function nav(ctx) {
     });
   }
 
+  // The first visit in this tab (nothing remembered): the setup guide may open by itself (sections/wizard.js).
+  ctx.firstVisit = recall(VIEW_KEY) === null;
   showView(recall(VIEW_KEY) ?? 'home', { scroll: false });
   let firstRender = true;
 

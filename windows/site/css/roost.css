@@ -426,3 +426,43 @@ section.band h2 + .bento { margin-top: 28px; }
 .doc-body .who p:last-child, .doc-body .who ul:last-child { margin-bottom: 0; }
 .doc-cards { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px; margin: 28px 0 8px; }
 @media (max-width: 860px) { .doc-cards { grid-template-columns: 1fr; } }
+
+/* The step-by-step guide (get-started.html): big numbered steps down the page. */
+kbd {
+  display: inline-block; padding: 1px 7px; border-radius: 6px; border: 1px solid var(--line-strong);
+  border-bottom-width: 2px; background: var(--surface); font: 600 .86em/1.5 var(--font); white-space: nowrap;
+}
+.guide-scam { margin-top: 24px; max-width: 46em; }
+.guide-scam p { margin: 0; }
+.guide { list-style: none; margin: 0; padding: 0; counter-reset: gstep; display: flex; flex-direction: column; gap: 18px; }
+.guide > li {
+  counter-increment: gstep; position: relative; padding: 24px 24px 20px 84px; scroll-margin-top: 88px;
+  background: var(--surface); border: 1px solid var(--line); border-radius: var(--r-card); box-shadow: var(--shadow);
+}
+.guide > li::before {
+  content: counter(gstep); position: absolute; left: 24px; top: 22px; display: grid; place-items: center;
+  width: 40px; height: 40px; border-radius: 50%; background: var(--ember); color: var(--accent-text);
+  font: 700 1.1rem/1 var(--font-display); box-shadow: 0 8px 20px -6px rgba(var(--ember-glow), .7);
+}
+.doc-body .guide > li > h2 { margin: 6px 0 10px; }
+.guide > li > :last-child { margin-bottom: 0; }
+.guide .term { margin: 14px 0; }
+.guide .small { font-size: .92rem; color: var(--muted); }
+.guide .small-term .term-body { padding: 14px 18px; }
+.guide .small-term .term-out { margin: 0; }
+.mock-search {
+  max-width: 360px; margin: 14px 0; padding: 12px; border-radius: 14px; background: #202020; color: #fff;
+  border: 1px solid #333; font: 14px/1.4 "Segoe UI", system-ui, sans-serif;
+}
+.mock-search .ms-box { display: flex; align-items: center; gap: 8px; padding: 8px 12px; border-radius: 999px; background: #2D2D2D; border-bottom: 2px solid #4CC2FF; }
+.mock-search .ms-box .icon { width: 16px; height: 16px; color: #ccc; }
+.mock-search .ms-hit { display: flex; align-items: center; gap: 12px; margin-top: 10px; padding: 10px; border-radius: 8px; background: #2D2D2D; }
+.mock-search .ms-hit .ps { display: grid; place-items: center; width: 32px; height: 32px; border-radius: 6px; background: #1F3B6E; font: 700 12px/1 var(--mono); }
+.mock-search .ms-hit div { display: flex; flex-direction: column; }
+.mock-search .ms-hit span:not(.ps) { font-size: 12px; color: #aaa; }
+.guide-more { margin-top: 28px; color: var(--muted); }
+@media (max-width: 600px) {
+  .guide > li { padding: 76px 18px 18px; }
+  .guide > li::before { left: 18px; top: 20px; }
+}
+.guide-cta { margin: -18px 0 22px; }

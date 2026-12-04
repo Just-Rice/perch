@@ -176,7 +176,7 @@ export const SWIPE_ACTIONS = {
   tabs: { label: 'Switch browser tabs (⌃Tab)', next: 'nextTab', prev: 'prevTab' },
   off: { label: 'Nothing (scroll sideways)' },
 };
-export const DEFAULT_SWIPE = 'apps';
+export const DEFAULT_SWIPE = 'spaces';
 
 // Two-finger swipes on a touchpad arrive as sideways wheel events. One that is clearly sideways and long enough is a
 // swipe (fired once, then the rest of that gesture is swallowed); anything else is scrolling and is passed on.
@@ -202,4 +202,39 @@ export class SwipeDetector {
     this.fired = true;
     return { pass: false, swipe: Math.sign(this.sum) };
   }
+}
+
+// --- remapping keys: a key on this keyboard presses another on the Mac ---
+
+// What a key can be on the Mac, as [code, label]; '' turns the key off.
+export const MAC_KEYS = [
+  ['MetaLeft', '⌘ Command'], ['AltLeft', '⌥ Option'], ['ControlLeft', '⌃ Control'], ['ShiftLeft', '⇧ Shift'],
+  ['MetaRight', '⌘ Command (right)'], ['AltRight', '⌥ Option (right)'], ['ControlRight', '⌃ Control (right)'],
+  ['ShiftRight', '⇧ Shift (right)'], ['CapsLock', 'Caps Lock'],
+  ...CUSTOM_KEYS.map(([code, , label]) => [code, label]),
+  ['', 'Nothing (the key does nothing)'],
+];
+const MAC_KEY_CODES = new Set(MAC_KEYS.map(k => k[0]));
+const KEY_LABELS = new Map(CUSTOM_KEYS.map(([code, , label]) => [code, label]));
+
+// What a key on this keyboard is called: its modifiers by the names they have on this kind of keyboard.
+export function ownKeyName(code, { apple = false } = {}) {
+  const r = /^(Shift|Control|Alt|Meta)(Left|Right)$/.exec(code);
+  if (r) {
+    const names = apple ? { Shift: '⇧ Shift', Control: '⌃ Control', Alt: '⌥ Option', Meta: '⌘ Command' }
+      : { Shift: 'Shift', Control: 'Ctrl', Alt: 'Alt', Meta: 'Search / Windows key' };
+    return `${names[r[1]]}${r[2] === 'Right' ? ' (right)' : ''}`;
+  }
+  if (code === 'CapsLock') return 'Caps Lock';
+  return KEY_LABELS.get(code) ?? code;
+}
+
+// A saved remapping, cleaned: {code: code} with known Mac keys only, at most 40.
+export function cleanRemap(v) {
+  const out = {};
+  if (!v || typeof v !== 'object' || Array.isArray(v)) return out;
+  for (const [from, to] of Object.entries(v).slice(0, 40)) {
+    if (/^[A-Za-z0-9]{1,24}$/.test(from) && typeof to === 'string' && MAC_KEY_CODES.has(to)) out[from] = to;
+  }
+  return out;
 }

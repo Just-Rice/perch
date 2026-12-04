@@ -15,7 +15,7 @@ import { QUALITY } from '../shared/proto.js';
 import { pressMessages, SHIFT, META } from './keys.js';
 import {
   GROUPS, CATALOG, DEFAULT_BAR, FUNCTION_KEYS, CUSTOM_KEYS, SWIPE_ACTIONS, makeCustom, cleanCustom, cleanBar, findShortcut, toggleOnBar,
-  makeSnippet, saveCustom,
+  makeSnippet, saveCustom, MAC_KEYS, ownKeyName, cleanRemap,
 } from './shortcuts.js';
 
 const HIDE_AFTER_MS = 3500;  // the toolbar tucks itself away after this long without being used
@@ -89,8 +89,9 @@ export class Viewer {
       layout: { get: () => ({ shape: this._shape(), pan: this.pan }), pan: p => this._setPan(p) },
       size: () => [this.display.width || 0, this.display.height || 0],
       enabled, onActivity: activity, touchpad: () => this.touchFirst && !!this.prefs.get('touchpad'),
-      onSwipe: dir => this._swipe(dir),
-      swipesOn: () => this.inputAllowed && this.prefs.get('swipe') in SWIPE_ACTIONS && this.prefs.get('swipe') !== 'off',
+      onSwipe: (dir, from) => this._swipe(dir, from),
+      swipesOn: () => this.inputAllowed && this.prefs.get('padSwipe') in SWIPE_ACTIONS && this.prefs.get('padSwipe') !== 'off',
+      ctrlHeld: () => !!this.keys?.ctrlHeld(),
       mouseSpeed: () => this.prefs.get('mouseSpeed'),
       onEdge: (p, push, locked) => this._edge(p, push, locked),
       claimDown: e => this._captureByClick(e),
@@ -99,6 +100,7 @@ export class Viewer {
     this.keys = new KeyboardInput({
       surface: this.surface, softkbd: this.$('softkbd'), keysBar: this.$('keysBar'), session,
       swapCtrlCmd: () => !this.apple && this.prefs.get('swapCtrlCmd'), enabled, onActivity: activity,
+      remap: () => this.remap,
       shortcut: id => findShortcut(id, this.customKeys),
       onPasteKey: () => this._pasteKey(),
     });
@@ -114,6 +116,7 @@ export class Viewer {
     this.keys.attach();
     this._wireKeyboardButton();
     this._wireKeysBar();
+    this._wireRemap();
     this._wirePlacement();
     this._wireShape();
 
@@ -228,7 +231,8 @@ export class Viewer {
     if (this.video) { this.video.pause(); this.video.srcObject = null; }
     this.setView(IDENTITY);
     this.banners?.clear();
-    for (const id of ['ended', 'moreMenu', 'keysBar', 'keysEditor', 'soundPrompt', 'clipSheet']) this.$(id).hidden = true;
+    for (const id of ['ended', 'moreMenu', 'keysBar', 'keysEditor', 'remapEditor', 'soundPrompt', 'clipSheet']) this.$(id).hidden = true;
+    this._stopRemapListen();
     clearTimeout(this.clipNoteTimer);
     this.clipWaiter = null;
     this.$('tbKeys').setAttribute('aria-pressed', 'false');
@@ -1458,10 +1462,11 @@ export class Viewer {
 
   // --- swipes ---
 
-  _swipe(dir) {
+  // from: 'pad' (two fingers on a touchpad) or 'touch' (three on a touch screen), each with its own setting.
+  _swipe(dir, from = 'touch') {
     if (!this.inputAllowed || this.over) return;
     if (dir === 'up' || dir === 'down') return this._pressId(dir === 'up' ? 'missionControl' : 'appWindows');
-    const mode = this.prefs.get('swipe');
+    const mode = this.prefs.get(from === 'pad' ? 'padSwipe' : 'swipe');
     if (mode === 'apps') return this._appSwitch(dir);
     const a = SWIPE_ACTIONS[mode];
     if (a?.next) this._pressId(dir > 0 ? a.next : a.prev);
@@ -1529,16 +1534,24 @@ export class Viewer {
       $('keTextBody').value = $('keTextName').value = '';
     });
 
-    // Swipes.
-    const sw = $('optSwipe');
-    sw.replaceChildren(...Object.entries(SWIPE_ACTIONS).map(([v, a]) => {
-      const o = document.createElement('option');
-      o.value = v;
-      o.textContent = a.label;
-      return o;
-    }));
-    sw.value = this.prefs.get('swipe') in SWIPE_ACTIONS ? this.prefs.get('swipe') : 'apps';
-    this._on(sw, 'change', () => this.prefs.set('swipe', sw.value));
+    // Swipes: two fingers on a touchpad scroll, as on a Mac, unless chosen otherwise; three on a touch screen move
+    // between desktops, as three or four do on a Mac trackpad. (A touchpad's three- and four-finger swipes are this
+    // computer's own: browsers never see them.)
+    const swipeSelect = (id, pref, offLabel) => {
+      const sel = $(id);
+      sel.replaceChildren(...Object.entries(SWIPE_ACTIONS).map(([v, a]) => {
+        const o = document.createElement('option');
+        o.value = v;
+        o.textContent = v === 'off' ? offLabel : a.label;
+        return o;
+      }));
+      sel.value = this.prefs.get(pref) in SWIPE_ACTIONS ? this.prefs.get(pref) : 'off';
+      this._on(sel, 'change', () => this.prefs.set(pref, sel.value));
+    };
+    swipeSelect('optPadSwipe', 'padSwipe', 'Scroll sideways (as on a Mac)');
+    swipeSelect('optSwipe', 'swipe', 'Nothing');
+    $('padSwipeWrap').hidden = !!this.touchFirst;
+    $('swipeWrap').hidden = !this.touchFirst && !(navigator.maxTouchPoints > 0);
 
     // This computer's pointer (only with a mouse or touchpad).
     $('hideCursorWrap').hidden = !!this.touchFirst || this.guest;
@@ -1552,6 +1565,111 @@ export class Viewer {
     this.prefs.set('keysBar', toggleOnBar(this.bar, c.id, true));
     this._renderKeys();
     this._renderKeysEditor();
+  }
+
+  // --- remapping keys: More › Remap keys… ---
+
+  _wireRemap() {
+    const $ = this.$;
+    this.remap = cleanRemap(this.prefs.get('keyRemap'));
+    $('optRemap').hidden = this.guest || !this.inputAllowed;
+    this._on($('optRemap'), 'click', () => this._openRemap());
+    this._on($('remapDone'), 'click', () => this._closeRemap());
+    this._on($('remapEditor'), 'keydown', e => { if (e.key === 'Escape' && !this.remapListen) { e.preventDefault(); this._closeRemap(); } });
+    this._on($('remapReset'), 'click', () => this._setRemap({}));
+    this._on($('remapAdd'), 'click', () => (this.remapListen ? this._stopRemapListen() : this._listenForRemap()));
+  }
+
+  _setRemap(map) {
+    this.remap = cleanRemap(map);
+    this.prefs.set('keyRemap', this.remap);
+    this.keys?.releaseAll(); // a key held down under the old mapping must not stay down on the Mac
+    this._renderRemap();
+  }
+
+  _openRemap() {
+    this._toggleMenu(false);
+    this._renderRemap();
+    this.$('remapEditor').hidden = false;
+    this.$('remapAdd').focus({ preventScroll: true });
+  }
+
+  _closeRemap() {
+    this._stopRemapListen();
+    if (this.$('remapEditor').hidden) return;
+    this.$('remapEditor').hidden = true;
+    this.surface.focus({ preventScroll: true });
+  }
+
+  // The next key pressed (any key, Esc to give up) is the one to remap; it starts as what it is now.
+  _listenForRemap() {
+    const b = this.$('remapAdd');
+    b.textContent = 'Press the key now (Esc to stop)…';
+    b.setAttribute('aria-pressed', 'true');
+    this.remapListen = e => {
+      if (e.type !== 'keydown' || !e.code || e.code === 'Unidentified') return;
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      this._stopRemapListen();
+      if (e.key === 'Escape' && !e.ctrlKey && !e.altKey && !e.metaKey) return;
+      const code = { OSLeft: 'MetaLeft', OSRight: 'MetaRight' }[e.code] ?? e.code;
+      if (code in this.remap) return this._renderRemap(code);
+      const swap = !this.apple && this.prefs.get('swapCtrlCmd');
+      const now = swap ? ({ ControlLeft: 'MetaLeft', ControlRight: 'MetaRight', MetaLeft: 'ControlLeft', MetaRight: 'ControlRight' })[code] ?? code : code;
+      const known = MAC_KEYS.some(k => k[0] === now);
+      this._setRemap({ ...this.remap, [code]: known ? now : '' });
+      this._renderRemap(code);
+    };
+    window.addEventListener('keydown', this.remapListen, true);
+  }
+
+  _stopRemapListen() {
+    if (!this.remapListen) return;
+    window.removeEventListener('keydown', this.remapListen, true);
+    this.remapListen = null;
+    const b = this.$('remapAdd');
+    b.textContent = 'Add a key: press it on this keyboard';
+    b.setAttribute('aria-pressed', 'false');
+  }
+
+  _renderRemap(focusCode) {
+    const swap = !this.apple && this.prefs.get('swapCtrlCmd');
+    this.$('remapSwapNote').textContent = swap ? '"Ctrl acts as \u2318" is on too; a remap here wins over it.' : '';
+    const rows = Object.entries(this.remap).map(([from, to]) => {
+      const row = document.createElement('div');
+      row.className = 'remap-row';
+      const name = document.createElement('b');
+      name.textContent = ownKeyName(from, { apple: this.apple });
+      const arrow = document.createElement('span');
+      arrow.textContent = '\u2192';
+      arrow.setAttribute('aria-hidden', 'true');
+      const sel = document.createElement('select');
+      sel.dataset.from = from;
+      sel.setAttribute('aria-label', `What ${name.textContent} presses on the Mac`);
+      sel.replaceChildren(...MAC_KEYS.map(([code, label]) => {
+        const o = document.createElement('option');
+        o.value = code;
+        o.textContent = label;
+        return o;
+      }));
+      sel.value = to;
+      sel.addEventListener('change', () => this._setRemap({ ...this.remap, [from]: sel.value }));
+      const x = document.createElement('button');
+      x.type = 'button';
+      x.className = 'ke-x';
+      x.textContent = '\u00d7';
+      x.setAttribute('aria-label', `Stop remapping ${name.textContent}`);
+      x.addEventListener('click', () => {
+        const { [from]: _, ...rest } = this.remap;
+        this._setRemap(rest);
+        this.$('remapAdd').focus({ preventScroll: true });
+      });
+      row.append(name, arrow, sel, x);
+      return row;
+    });
+    this.$('remapList').replaceChildren(...rows);
+    this.$('remapEmpty').hidden = rows.length > 0;
+    if (focusCode) this.$('remapList').querySelector(`select[data-from="${focusCode}"]`)?.focus({ preventScroll: true });
   }
 
   _renderKeys() {

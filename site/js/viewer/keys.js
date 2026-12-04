@@ -13,30 +13,66 @@ const CODE_ALIASES = { OSLeft: 'MetaLeft', OSRight: 'MetaRight' };
 const SWAP_CODES = { ControlLeft: 'MetaLeft', ControlRight: 'MetaRight', MetaLeft: 'ControlLeft', MetaRight: 'ControlRight' };
 const SWAP_KEYS = { Control: 'Meta', Meta: 'Control' };
 
-const swapBits = m => (m & ~(CTRL | META)) | (m & CTRL ? META : 0) | (m & META ? CTRL : 0);
-
 const MODIFIER_CODES = new Set([
   'ShiftLeft', 'ShiftRight', 'ControlLeft', 'ControlRight', 'AltLeft', 'AltRight', 'MetaLeft', 'MetaRight', 'CapsLock',
 ]);
 export const isModifierCode = code => MODIFIER_CODES.has(code);
 
+// Which modifier a key is on the Mac (its bit), or 0.
+export function modifierBit(code) {
+  const f = /^(Shift|Control|Alt|Meta)(Left|Right)$/.exec(code ?? '')?.[1];
+  return f ? { Shift: SHIFT, Control: CTRL, Alt: ALT, Meta: META }[f] : 0;
+}
+
+// This keyboard's keys → the Mac's (DOM codes; '' turns a key off): "Ctrl acts as ⌘" first, then the person's own
+// remaps, which win (ui/prefs.js keyRemap).
+export function keyMap({ swapCtrlCmd = false, remap = {} } = {}) {
+  return { ...(swapCtrlCmd ? SWAP_CODES : {}), ...remap };
+}
+
+// The DOM key a Mac keyboard gives for a code (unshifted), for a key remapped to it.
+export function keyForCode(code) {
+  const f = /^(Shift|Control|Alt|Meta)(Left|Right)$/.exec(code)?.[1];
+  if (f) return f;
+  let r;
+  if ((r = /^Key([A-Z])$/.exec(code))) return r[1].toLowerCase();
+  if ((r = /^Digit([0-9])$/.exec(code))) return r[1];
+  if (code === 'Space') return ' ';
+  const p = Object.entries(PUNCT).find(([ch, [c, shift]]) => c === code && !shift && ch.length === 1 && ch !== '\n' && ch !== '\t');
+  return p ? p[0] : code; // Escape, Tab, Enter, arrows, F1…: the key is named like its code
+}
+
+const FAMILIES = [[SHIFT, 'shiftKey', 'Shift'], [CTRL, 'ctrlKey', 'Control'], [ALT, 'altKey', 'Alt'], [META, 'metaKey', 'Meta']];
+
+// The modifiers the Mac should see down, through the map. `held`: this keyboard's keys down now (codes), to tell left
+// from right and to count a key made into a modifier (Caps Lock as Control); without it, a modifier is its left one.
+function mappedBits(e, map, held) {
+  let m = 0;
+  for (const [, flag, name] of FAMILIES) {
+    if (!e[flag]) continue;
+    const down = [`${name}Left`, `${name}Right`].filter(c => held?.has(c));
+    for (const c of down.length ? down : [`${name}Left`]) m |= modifierBit(c in map ? map[c] : c);
+  }
+  if (held) for (const c of held) if (!modifierBit(c) && c in map) m |= modifierBit(map[c]);
+  return m;
+}
+
 // Turns a keydown/keyup event (anything with code, key, type and the modifier flags) into a message, or null for
 // events the Mac shouldn't get: keys typed into an input method (Japanese, Chinese, phone keyboards), whose result
-// arrives as text instead, and events with no physical key at all.
+// arrives as text instead, events with no physical key at all, and keys remapped to nothing.
 // `swapCtrlCmd`: on Windows, Linux and ChromeOS keyboards Control sits where ⌘ is on a Mac and people expect Ctrl+C to
 // copy, so Control and ⌘ trade places (on by default there, off for Apple devices; see ui/prefs.js).
-export function keyMessage(e, { swapCtrlCmd = false } = {}) {
+// `map` (keyMap()) replaces that with the whole remapping; `held`: see mappedBits.
+export function keyMessage(e, { swapCtrlCmd = false, map = null, held = null } = {}) {
   if (e.isComposing || e.keyCode === 229 || e.key === 'Process') return null;
-  let code = CODE_ALIASES[e.code] || e.code;
-  if (!code || code === 'Unidentified') return null;
+  const own = CODE_ALIASES[e.code] || e.code;
+  if (!own || own === 'Unidentified') return null;
+  const codes = map ?? keyMap({ swapCtrlCmd });
+  const code = own in codes ? codes[own] : own;
+  if (!code) return null;
   let key = typeof e.key === 'string' ? e.key : '';
-  let m = modifierBits(e);
-  if (swapCtrlCmd) {
-    code = SWAP_CODES[code] || code;
-    key = SWAP_KEYS[key] || key;
-    m = swapBits(m);
-  }
-  return { t: 'k', c: code, k: key, d: e.type === 'keydown', m };
+  if (code !== own) key = SWAP_CODES[own] === code ? (SWAP_KEYS[key] || key) : keyForCode(code);
+  return { t: 'k', c: code, k: key, d: e.type === 'keydown', m: mappedBits(e, codes, held) };
 }
 
 // Remembers which keys the Mac currently thinks are held, to fix two things browsers get wrong:

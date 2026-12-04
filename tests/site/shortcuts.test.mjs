@@ -2,7 +2,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  CATALOG, DEFAULT_BAR, FUNCTION_KEYS, makeCustom, makeSnippet, saveCustom, cleanCustom, cleanBar, findShortcut, toggleOnBar, modLabel, SwipeDetector, SWIPE,
+  CATALOG, DEFAULT_BAR, FUNCTION_KEYS, makeCustom, makeSnippet, saveCustom, cleanRemap, ownKeyName, cleanCustom, cleanBar, findShortcut, toggleOnBar, modLabel, SwipeDetector, SWIPE,
 } from '../../site/js/viewer/shortcuts.js';
 import { SHORTCUTS, SHIFT, CTRL, ALT, META } from '../../site/js/viewer/keys.js';
 import { toDisplay } from '../../site/js/viewer/coords.js';
@@ -81,4 +81,13 @@ test('text buttons: a steady id from the text, a short label, saved and cleaned 
   const back = cleanCustom([...saved, { text: '' }, { text: 'me@example.com' }]);
   assert.deepEqual(back.map(s => s.id), [k.id, b.id]);
   assert.equal(findShortcut(b.id, back).text, 'me@example.com');
+});
+
+test('remapping: saved maps are cleaned; keys are named as on this keyboard', () => {
+  assert.deepEqual(cleanRemap({ AltLeft: 'ControlLeft', CapsLock: '', KeyA: 'NotAKey', 'bad code!': 'KeyB', F1: 7 }), { AltLeft: 'ControlLeft', CapsLock: '' });
+  assert.deepEqual(cleanRemap([1, 2]), {});
+  assert.equal(ownKeyName('MetaLeft'), 'Search / Windows key');
+  assert.equal(ownKeyName('MetaLeft', { apple: true }), '\u2318 Command');
+  assert.equal(ownKeyName('AltRight'), 'Alt (right)');
+  assert.equal(ownKeyName('KeyQ'), 'Q');
 });

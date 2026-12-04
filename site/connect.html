@@ -257,11 +257,16 @@
     <p class="fine" id="touchpadHelp" hidden>Your finger moves the Mac's pointer like a laptop's touchpad; tap to click
       where the pointer is.</p>
     <label class="check" id="hideCursorWrap" hidden><input type="checkbox" id="optHideCursor"> Hide this computer's pointer (Esc twice brings it back)</label>
+    <label class="tb-select" id="padSwipeWrap">
+      <span>Two fingers sideways on the touchpad</span>
+      <select id="optPadSwipe" title="What a two-finger swipe sideways on a touchpad does"></select>
+    </label>
     <label class="tb-select" id="swipeWrap">
-      <span>Swipe sideways</span>
-      <select id="optSwipe" title="What a two-finger swipe sideways on a touchpad (three fingers on a touch screen) does"></select>
+      <span>Three fingers sideways on the screen</span>
+      <select id="optSwipe" title="What a three-finger swipe sideways on a touch screen does"></select>
     </label>
     <button type="button" id="optEditKeys" class="btn small" data-icon="keyboard">Choose the keys bar's keys</button>
+    <button type="button" id="optRemap" class="btn small" data-icon="keyboard">Remap keys…</button>
     <label class="check" id="captureClickWrap" hidden><input type="checkbox" id="optCaptureClick"> Capture the mouse automatically (a click on the screen captures it)</label>
     <label class="check" id="escToMacWrap" hidden><input type="checkbox" id="optEscToMac"> Esc goes to the Mac too when it lets go of the mouse</label>
     <label class="tb-select" id="mouseSpeedWrap" hidden>
@@ -345,6 +350,18 @@
       </div>
     </fieldset>
     <button type="button" id="keysReset" class="btn small quiet">Back to the usual keys</button>
+  </div>
+
+  <div id="remapEditor" class="menu keys-editor" role="dialog" aria-modal="false" aria-labelledby="remapTitle" hidden>
+    <div class="ke-head">
+      <h2 id="remapTitle">Remap keys</h2>
+      <button type="button" id="remapDone" class="btn small primary">Done</button>
+    </div>
+    <p class="fine">Make a key on this keyboard press a different one on your Mac: Alt as ⌃ Control, say. <span id="remapSwapNote"></span></p>
+    <div id="remapList" class="remap-list"></div>
+    <p class="fine" id="remapEmpty">No keys remapped yet.</p>
+    <button type="button" id="remapAdd" class="btn small" aria-live="polite">Add a key: press it on this keyboard</button>
+    <button type="button" id="remapReset" class="btn small quiet">Remove all remaps</button>
   </div>
 
   <!-- Phones and tablets: a keyboard button that is always on screen. The invisible text box lies right on top of it,

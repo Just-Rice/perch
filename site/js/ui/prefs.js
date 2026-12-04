@@ -19,11 +19,14 @@ export function defaultPrefs({ apple = false } = {}) {
     // The toolbar: which edge it sits on, where along that edge (0..1), and whether it hides itself when not in use
     // (otherwise it stays put and the Mac's picture makes room for it).
     tbEdge: 'top', tbPos: 0.5, tbAutoHide: null, // null: hide on touch screens only
-    keysBar: null, customKeys: [], swipe: 'apps',
+    keysBar: null, customKeys: [],
+    // Swiping sideways, as on a Mac: two fingers on a touchpad scroll; three on a touch screen switch desktops.
+    padSwipe: 'off', swipe: 'spaces',
     clipSync: true, // what's copied on the Mac lands on this device's clipboard by itself
     shape: 'fit', // the picture on this screen: 'fit' (whole, bars where the shapes differ), 'fill' or 'stretch'
     mouseSpeed: 1, // a captured mouse: how far it moves the Mac's pointer (0.2 to 2, 1 = as on this screen)
     scrollSpeed: 1, // how far scrolling goes on the Mac (0.25 to 3, 1 = as on this screen)
+    keyRemap: {}, // keys on this keyboard that press others on the Mac: {code: code}, '' = the key does nothing
   };
 }
 
@@ -42,9 +45,11 @@ const CHECKS = {
   keysBar: v => (Array.isArray(v) ? v.slice(0, 80) : undefined),
   customKeys: v => (Array.isArray(v) ? v.slice(0, 40) : undefined),
   swipe: v => (typeof v === 'string' ? v : undefined),
+  padSwipe: v => (typeof v === 'string' ? v : undefined),
   shape: v => (['fit', 'fill', 'stretch'].includes(v) ? v : undefined),
   mouseSpeed: range(0.2, 2),
   scrollSpeed: range(0.25, 3),
+  keyRemap: v => (v && typeof v === 'object' && !Array.isArray(v) ? v : undefined), // cleaned where it's used (cleanRemap)
 };
 
 export class Prefs {

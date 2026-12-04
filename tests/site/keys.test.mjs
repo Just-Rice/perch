@@ -5,6 +5,7 @@ import {
   SHIFT, CTRL, ALT, META, modifierBits, keyMessage, HeldKeys, pressMessages, SHORTCUTS, charToKey, textMessages,
   isModifierCode,
 } from '../../site/js/viewer/keys.js';
+import { keyMap as remapKeyMap, keyForCode } from '../../site/js/viewer/keys.js';
 
 const ev = (type, code, key, mods = {}) => ({ type, code, key, keyCode: 0, isComposing: false, ...mods });
 
@@ -130,4 +131,24 @@ test('textMessages: at most 256 characters each, emoji never split', () => {
 test('isModifierCode', () => {
   for (const c of ['ShiftLeft', 'ControlRight', 'AltLeft', 'MetaRight', 'CapsLock']) assert.ok(isModifierCode(c), c);
   assert.equal(isModifierCode('KeyA'), false);
+});
+
+test('remapped keys: the code, key and modifier bits are the Mac key\'s; left and right told apart; keys turned off', () => {
+  const ev = (type, code, key, flags = {}) => ({ type, code, key, ...flags });
+  const map = remapKeyMap({ swapCtrlCmd: true, remap: { AltLeft: 'ControlLeft', CapsLock: 'Escape', MetaLeft: 'AltLeft', AltRight: '' } });
+  // Ctrl still acts as ⌘ (the swap), Alt is now ⌃, Search is ⌥.
+  assert.deepEqual(keyMessage(ev('keydown', 'AltLeft', 'Alt', { altKey: true }), { map, held: new Set(['AltLeft']) }),
+    { t: 'k', c: 'ControlLeft', k: 'Control', d: true, m: CTRL });
+  assert.deepEqual(keyMessage(ev('keydown', 'KeyC', 'c', { altKey: true, ctrlKey: true }), { map, held: new Set(['AltLeft', 'ControlLeft', 'KeyC']) }),
+    { t: 'k', c: 'KeyC', k: 'c', d: true, m: CTRL | META });
+  assert.deepEqual(keyMessage(ev('keydown', 'MetaLeft', 'Meta', { metaKey: true }), { map, held: new Set(['MetaLeft']) }),
+    { t: 'k', c: 'AltLeft', k: 'Alt', d: true, m: ALT });
+  assert.deepEqual(keyMessage(ev('keydown', 'CapsLock', 'CapsLock'), { map }), { t: 'k', c: 'Escape', k: 'Escape', d: true, m: 0 });
+  // The right Alt is turned off: nothing is sent, and holding it adds no modifier.
+  assert.equal(keyMessage(ev('keydown', 'AltRight', 'Alt', { altKey: true }), { map, held: new Set(['AltRight']) }), null);
+  assert.equal(keyMessage(ev('keydown', 'KeyA', 'a', { altKey: true }), { map, held: new Set(['AltRight', 'KeyA']) }).m, 0);
+  // A key made into a modifier counts while it's held.
+  const capsCtrl = remapKeyMap({ remap: { CapsLock: 'ControlLeft' } });
+  assert.equal(keyMessage(ev('keydown', 'KeyA', 'a'), { map: capsCtrl, held: new Set(['CapsLock', 'KeyA']) }).m, CTRL);
+  assert.deepEqual(['KeyQ', 'Digit7', 'Space', 'Slash', 'F5', 'ArrowUp', 'ShiftRight'].map(keyForCode), ['q', '7', ' ', '/', 'F5', 'ArrowUp', 'Shift']);
 });

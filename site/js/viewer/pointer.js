@@ -6,6 +6,7 @@ import { wheelPixels, WheelAccumulator } from './wheel.js';
 import { TouchGestures } from './touch.js';
 import { ClickCounter } from './clicks.js';
 import { SwipeDetector } from './shortcuts.js';
+import { pressMessages, META } from './keys.js';
 
 // The last 2 page pixels at each side of the picture are the Mac's very edge (see coords.js).
 const EDGE_PX = 2;
@@ -15,6 +16,10 @@ export const MIN_SPEED = 0.2, MAX_SPEED = 2;
 // Scrolling's speed, chosen in More: from a quarter as far to three times as far.
 export const SCROLL_MIN = 0.25, SCROLL_MAX = 3;
 
+// A pinch on a touchpad zooms on the Mac as a pinch on a Mac trackpad zooms most apps: ⌘+ or ⌘− for each this much
+// (the wheel's pixels: about a quarter bigger or smaller). A pause this long starts a new pinch.
+const PINCH_STEP = 25, PINCH_GAP_MS = 300;
+
 // Touchpad mode: the Mac's pointer moves this many times as far as the finger, across the picture.
 const TOUCHPAD_SPEED = 1.6;
 
@@ -23,8 +28,10 @@ export class PointerInput {
   // session: {sendInput, sendPointer}; view: {get(), set(view)} for local zoom; size(): fallback picture size.
   // touchpad(): true when a finger should move the Mac's pointer like a laptop's touchpad (from where the pointer
   // is, by how far the finger goes) instead of clicking right under the finger.
-  // onSwipe(dir): a swipe sideways (two fingers on a touchpad, three on a touch screen; +1 next, -1 previous) or up
-  // and down with three fingers ('up', 'down'). swipesOn(): whether a touchpad's sideways swipe is one (or scrolls).
+  // onSwipe(dir, from): a swipe sideways (two fingers on a touchpad, three on a touch screen; +1 next, -1 previous) or
+  // up and down with three fingers ('up', 'down'); `from` is 'pad' or 'touch'. swipesOn(): whether a touchpad's
+  // sideways swipe is one (or scrolls). ctrlHeld(): whether Control is down on this keyboard (a pinch on a touchpad
+  // comes as the wheel with Ctrl, but no Ctrl key).
   // layout: {get(), pan(p)}: the picture's shape and where a "fill" picture has slid to (coords.js), and sliding it.
   // onEdge(pos, push, locked): every mouse or pen position (0..1), for the edge flip (displays.js); `push` is how far a
   // captured mouse tried to go past the picture's edge. It may answer a new position for a captured mouse (where it
@@ -33,11 +40,12 @@ export class PointerInput {
   // that click, nor its release.
   constructor({ surface, video, session, view, size, enabled = () => true, onActivity = () => {}, touchpad = () => false,
     onSwipe = () => {}, swipesOn = () => false, layout = { get: () => FIT, pan: () => {} }, mouseSpeed = () => 1, onEdge = () => null,
-    claimDown = () => false, scrollSpeed = () => 1 }) {
+    claimDown = () => false, scrollSpeed = () => 1, ctrlHeld = () => false }) {
     // mouseSpeed(): how far a captured mouse moves the Mac's pointer, 1 = as far as on this screen.
     // scrollSpeed(): how far scrolling goes on the Mac, 1 = as far as it would on this screen.
     Object.assign(this, { surface, video, session, view, size, enabled, onActivity, touchpad, onSwipe, swipesOn, layout, mouseSpeed, onEdge,
-      claimDown, scrollSpeed });
+      claimDown, scrollSpeed, ctrlHeld });
+    this.pinch = { sum: 0, last: -Infinity };
     this.swipe = new SwipeDetector();
     this.clicks = new ClickCounter();
     this.wheel = new WheelAccumulator();
@@ -198,14 +206,29 @@ export class PointerInput {
     e.preventDefault();
     this.onActivity(e);
     const { dx, dy } = wheelPixels(e, { pageWidth: this.surface.clientWidth, pageHeight: this.surface.clientHeight });
+    if (e.ctrlKey && !this.ctrlHeld()) return this._pinch(dy, e.timeStamp);
     // Not a mouse wheel's notches (whole lines or pages) and not Shift+wheel: a touchpad, where sideways is a swipe.
     if (e.deltaMode === 0 && !e.shiftKey && this.swipesOn()) {
       const r = this.swipe.wheel(dx, dy, e.timeStamp);
-      if (r.swipe) this.onSwipe(r.swipe);
+      if (r.swipe) this.onSwipe(r.swipe, 'pad');
       if (!r.pass) return;
     }
     const p = this.pos(e);
     this._scroll(dx, dy, p);
+  }
+
+  // A pinch on a touchpad (fingers apart: dy below 0): ⌘+ (⌘=) to zoom in, ⌘− to zoom out, a step at a time.
+  _pinch(dy, t) {
+    const p = this.pinch;
+    if (t - p.last > PINCH_GAP_MS) p.sum = 0;
+    p.last = t;
+    p.sum -= dy;
+    while (Math.abs(p.sum) >= PINCH_STEP) {
+      const zoomIn = p.sum > 0;
+      p.sum -= Math.sign(p.sum) * PINCH_STEP;
+      this._flushMove();
+      for (const m of pressMessages(zoomIn ? 'Equal' : 'Minus', zoomIn ? '=' : '-', META)) this.session.sendInput(m);
+    }
   }
 
   // Scrolling (wheel, touchpad or fingers), at the chosen speed. A swipe was told apart before this, at the real size.
@@ -319,7 +342,7 @@ export class PointerInput {
         continue;
       }
       if (a.a === 'swipe') {
-        this.onSwipe(a.dir);
+        this.onSwipe(a.dir, 'touch');
         continue;
       }
       if (this.touchpad()) {

@@ -382,6 +382,61 @@ test('desktop: mouse moves, clicks, double clicks, right clicks and scrolling', 
   await page.close();
 });
 
+test('touchpad pinch: ⌘+ and ⌘− on the Mac, a step at a time; Ctrl held on the keyboard still scrolls', async () => {
+  const page = await openPage(stack, demoUrl());
+  await ready(page);
+  await floatingBar(page);
+  const wheel = (dy, ctrl) => page.eval(`document.getElementById('surface').dispatchEvent(new WheelEvent('wheel',
+    { bubbles: true, cancelable: true, clientX: 640, clientY: 400, deltaY: ${dy}, ctrlKey: ${ctrl} }))`);
+  const keys = list => list.filter(m => m.t === 'k').map(m => `${m.c}${m.d ? '↓' : '↑'}`);
+  let n = await count(page);
+  for (let i = 0; i < 6; i++) await wheel(-10, true); // fingers apart: 60 px, two steps
+  assert.deepEqual(keys(await messages(page, n)), ['MetaLeft↓', 'Equal↓', 'Equal↑', 'MetaLeft↑', 'MetaLeft↓', 'Equal↓', 'Equal↑', 'MetaLeft↑']);
+  await sleep(350);
+  n = await count(page);
+  await wheel(30, true);
+  assert.deepEqual(keys(await messages(page, n)), ['MetaLeft↓', 'Minus↓', 'Minus↑', 'MetaLeft↑']);
+  assert.equal((await messages(page, n)).filter(m => m.t === 'w').length, 0, 'a pinch never scrolls');
+  // With Ctrl really held down, it's Ctrl and the wheel.
+  await page.eval(`document.getElementById('surface').focus()`);
+  await page.send('Input.dispatchKeyEvent', { type: 'rawKeyDown', key: 'Control', code: 'ControlLeft', windowsVirtualKeyCode: 17, modifiers: 2 });
+  n = await count(page);
+  await wheel(30, true);
+  await page.waitFor(`window.__perch.demoMessages.slice(${n}).some(m => m.t === 'w')`, { what: 'a scroll' });
+  await page.send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Control', code: 'ControlLeft', windowsVirtualKeyCode: 17 });
+  assert.deepEqual(page.problems(), []);
+  await page.close();
+});
+
+test('remapping keys: Alt on this keyboard is ⌃ Control on the Mac, chosen by pressing it', async () => {
+  const page = await openPage(stack, demoUrl());
+  await ready(page);
+  await page.eval(`window.__perch.viewer._openRemap()`);
+  assert.equal(await page.eval(`document.getElementById('remapEmpty').hidden`), false);
+  await page.click('#remapAdd');
+  assert.match(await page.text('#remapAdd'), /Press the key now/);
+  await page.send('Input.dispatchKeyEvent', { type: 'rawKeyDown', key: 'Alt', code: 'AltLeft', windowsVirtualKeyCode: 18, modifiers: 1 });
+  await page.send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Alt', code: 'AltLeft', windowsVirtualKeyCode: 18 });
+  assert.equal(await page.eval(`document.querySelector('#remapList select[data-from="AltLeft"]').value`), 'AltLeft', 'starts as itself');
+  await page.eval(`(() => { const s = document.querySelector('#remapList select[data-from="AltLeft"]'); s.value = 'ControlLeft'; s.dispatchEvent(new Event('change')); })()`);
+  assert.match(await page.text('#remapList b'), /^(Alt|\u2325 Option)$/, 'named as on this keyboard');
+  await page.shot('viewer-remap-keys');
+  assert.deepEqual(await page.eval(`JSON.parse(localStorage.getItem('perch.prefs.v1')).keyRemap`), { AltLeft: 'ControlLeft' });
+  await page.click('#remapDone');
+  // Alt+C here is ⌃C there: Control down, C with the Control bit, then both up.
+  await page.eval(`document.getElementById('surface').focus()`);
+  const n = await count(page);
+  await page.send('Input.dispatchKeyEvent', { type: 'rawKeyDown', key: 'Alt', code: 'AltLeft', windowsVirtualKeyCode: 18, modifiers: 1 });
+  await page.send('Input.dispatchKeyEvent', { type: 'rawKeyDown', key: 'c', code: 'KeyC', windowsVirtualKeyCode: 67, modifiers: 1 });
+  await page.send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'c', code: 'KeyC', windowsVirtualKeyCode: 67, modifiers: 1 });
+  await page.send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Alt', code: 'AltLeft', windowsVirtualKeyCode: 18 });
+  const sent = (await messages(page, n)).filter(m => m.t === 'k').map(m => [m.c, m.k, m.d, m.m]);
+  assert.deepEqual(sent, [['ControlLeft', 'Control', true, 2], ['KeyC', 'c', true, 2], ['KeyC', 'c', false, 2], ['ControlLeft', 'Control', false, 0]]);
+  await page.eval(`localStorage.removeItem('perch.prefs.v1')`);
+  assert.deepEqual(page.problems(), []);
+  await page.close();
+});
+
 test('keys bar: a button that types text, new lines as return', async () => {
   const page = await openPage(stack, demoUrl());
   await ready(page);
@@ -992,9 +1047,19 @@ test('desktop: the toolbar on any edge, chosen keys, swipes, a hidden pointer an
   assert.ok(!(await page.eval(`[...document.querySelectorAll('#keysGroups .ke-item b')].some(b => /Vol|Mute|⏯|⏭|⏮/.test(b.textContent))`)),
     'no volume, mute or media keys to choose');
 
-  // A two-finger swipe sideways on a touchpad: ⌘ held, Tab pressed (the app switcher), ⌘ let go a moment later.
-  n = await count(page);
+  // Two fingers sideways on a touchpad scroll sideways, as on a Mac.
   const mid = { x: surf.left + surf.width / 2, y: surf.top + surf.height / 2 };
+  n = await count(page);
+  for (let i = 0; i < 8; i++) { await page.mouse('mouseWheel', mid.x, mid.y, { deltaX: 40, deltaY: 0 }); await sleep(16); }
+  await sleep(100);
+  const scrolled = (await messages(page, n)).filter(m => m.t === 'k' || m.t === 'w');
+  assert.ok(scrolled.length && scrolled.every(m => m.t === 'w' && m.dx > 0), 'scrolls, no keys');
+  assert.equal(await page.eval(`document.getElementById('padSwipeWrap').hidden`), false);
+  assert.equal(await page.eval(`document.getElementById('swipeWrap').hidden`), true, 'no touch screen here');
+
+  // Chosen in More: the app switcher. ⌘ held, Tab pressed, ⌘ let go a moment later.
+  await page.eval(`(() => { const s = document.getElementById('optPadSwipe'); s.value = 'apps'; s.dispatchEvent(new Event('change')); })()`);
+  n = await count(page);
   for (let i = 0; i < 8; i++) { await page.mouse('mouseWheel', mid.x, mid.y, { deltaX: 40, deltaY: 0 }); await sleep(16); }
   await page.waitFor(`window.__perch.demoMessages.slice(${n}).some(m => m.t === 'k' && m.c === 'MetaLeft' && !m.d)`, { what: '⌘ let go', timeoutMs: 3000 });
   const sw = (await messages(page, n)).filter(m => m.t === 'k' || m.t === 'w');

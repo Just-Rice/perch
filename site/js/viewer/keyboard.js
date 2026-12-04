@@ -4,7 +4,7 @@
 //     Backspace, Enter, Tab and arrows);
 //   - the keys bar: sticky ⌘ ⌥ ⌃ ⇧, Esc, Tab, arrows and a few Mac shortcuts.
 // Our own controls (the toolbar, its menus) keep their keys.
-import { keyMessage, keyMap, HeldKeys, pressMessages, SHORTCUTS, charToKey, textMessages, SHIFT, META } from './keys.js';
+import { keyMessage, keyMap, isModifierCode as isModifier, HeldKeys, pressMessages, SHORTCUTS, charToKey, textMessages, SHIFT, META } from './keys.js';
 
 const OWN_KEYS = new Set(['Backspace', 'Enter', 'Tab', 'Escape', 'ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'Delete', 'Home', 'End', 'PageUp', 'PageDown']);
 
@@ -220,4 +220,3 @@ export class KeyboardInput {
   }
 }
 
-const isModifier = code => /^(Shift|Control|Alt|Meta)(Left|Right)$/.test(code) || code === 'CapsLock';

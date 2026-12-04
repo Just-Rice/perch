@@ -11,10 +11,10 @@ import { pressMessages, META } from './keys.js';
 // The last 2 page pixels at each side of the picture are the Mac's very edge (see coords.js).
 const EDGE_PX = 2;
 
-// A captured mouse's speed, chosen in More: from a fifth as fast to twice as fast as the page's own pointer.
-export const MIN_SPEED = 0.2, MAX_SPEED = 2;
-// Scrolling's speed, chosen in More: from a quarter as far to three times as far.
-export const SCROLL_MIN = 0.25, SCROLL_MAX = 3;
+import { MOUSE_SPEED, SCROLL_SPEED } from '../ui/prefs.js';
+
+// A speed chosen in More (ui/prefs.js), kept to its range; 1 if it's not a number.
+const speed = (v, [lo, hi]) => Math.min(hi, Math.max(lo, Number(v) || 1));
 
 // A pinch on a touchpad zooms on the Mac as a pinch on a Mac trackpad zooms most apps: ⌘+ or ⌘− for each this much
 // (the wheel's pixels: about a quarter bigger or smaller). A pause this long starts a new pinch.
@@ -162,7 +162,7 @@ export class PointerInput {
     if (this.locked) {
       const [sw, sh] = this.shownSize();
       if (!(sw > 0 && sh > 0) || (!e.movementX && !e.movementY)) return;
-      const k = Math.min(MAX_SPEED, Math.max(MIN_SPEED, Number(this.mouseSpeed()) || 1));
+      const k = speed(this.mouseSpeed(), MOUSE_SPEED);
       const dx = e.movementX * k / sw, dy = e.movementY * k / sh;
       const clamp = v => Math.min(1, Math.max(0, v));
       const rx = this.last.x + dx, ry = this.last.y + dy;
@@ -233,7 +233,7 @@ export class PointerInput {
 
   // Scrolling (wheel, touchpad or fingers), at the chosen speed. A swipe was told apart before this, at the real size.
   _scroll(dx, dy, p) {
-    const k = Math.min(SCROLL_MAX, Math.max(SCROLL_MIN, Number(this.scrollSpeed()) || 1));
+    const k = speed(this.scrollSpeed(), SCROLL_SPEED);
     this.wheel.add(dx * k, dy * k, p.x, p.y);
     this._schedule();
   }

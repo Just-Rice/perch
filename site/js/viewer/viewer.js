@@ -12,7 +12,7 @@ import { arrangement, neighbour, entryPoint, EdgeFlip, EDGE_DWELL_MS } from './d
 import { errorMessage } from '../ui/messages.js';
 import { fillIcons, setIcon } from '../ui/icons.js';
 import { QUALITY } from '../shared/proto.js';
-import { pressMessages, SHIFT, META } from './keys.js';
+import { pressMessages, keyMap, ownCode, SHIFT, META } from './keys.js';
 import {
   GROUPS, CATALOG, DEFAULT_BAR, FUNCTION_KEYS, CUSTOM_KEYS, SWIPE_ACTIONS, makeCustom, cleanCustom, cleanBar, findShortcut, toggleOnBar,
   makeSnippet, saveCustom, MAC_KEYS, ownKeyName, cleanRemap,
@@ -111,7 +111,6 @@ export class Viewer {
     this._on(window, 'pointerdown', () => this._retryMirror(), true);
     // Our own shortcut first, before the keys go to the Mac: Ctrl+Alt+Shift+T reaches the toolbar from the keyboard.
     this._on(window, 'keydown', e => this._ownShortcut(e), true);
-    this._on(window, 'keydown', e => { if (e.key === 'Escape') this.escSeen = performance.now(); }, true);
     this.pointer.attach();
     this.keys.attach();
     this._wireKeyboardButton();
@@ -841,14 +840,15 @@ export class Viewer {
     $('captureClickWrap').hidden = !canCapture;
     $('escToMacWrap').hidden = !canCapture;
     $('mouseSpeedWrap').hidden = !canCapture;
-    const speed = $('optMouseSpeed'), speedText = () => { $('mouseSpeedValue').textContent = `${Number(speed.value).toFixed(2).replace(/0$/, '')}×`; };
-    speed.value = String(this.prefs.get('mouseSpeed'));
-    speedText();
-    on('optMouseSpeed', 'input', () => { this.prefs.set('mouseSpeed', Number(speed.value)); speedText(); });
-    const scroll = $('optScrollSpeed'), scrollText = () => { $('scrollSpeedValue').textContent = `${Number(scroll.value).toFixed(2).replace(/0$/, '')}×`; };
-    scroll.value = String(this.prefs.get('scrollSpeed'));
-    scrollText();
-    on('optScrollSpeed', 'input', () => { this.prefs.set('scrollSpeed', Number(scroll.value)); scrollText(); });
+    // The speed sliders: the value as "1.25×" beside each.
+    const slider = (id, outId, pref) => {
+      const el = $(id), show = () => { $(outId).textContent = `${Number(el.value).toFixed(2).replace(/0$/, '')}×`; };
+      el.value = String(this.prefs.get(pref));
+      show();
+      on(id, 'input', () => { this.prefs.set(pref, Number(el.value)); show(); });
+    };
+    slider('optMouseSpeed', 'mouseSpeedValue', 'mouseSpeed');
+    slider('optScrollSpeed', 'scrollSpeedValue', 'scrollSpeed');
     $('scrollSpeedWrap').hidden = this.guest || !this.inputAllowed;
     $('optAutoReconnect').checked = !!this.prefs.get('autoReconnect');
     on('optAutoReconnect', 'change', e => this.prefs.set('autoReconnect', e.target.checked));
@@ -893,11 +893,13 @@ export class Viewer {
     });
 
     on('tbMore', 'click', () => this._toggleMenu());
+    // "Ctrl acts as ⌘" (in Remap keys, with the rest of what this keyboard's keys are on the Mac).
     $('swapWrap').hidden = $('swapHelp').hidden = this.apple;
     $('optSwap').checked = !!this.prefs.get('swapCtrlCmd');
     on('optSwap', 'change', e => {
       this.keys.releaseAll();
       this.prefs.set('swapCtrlCmd', e.target.checked);
+      this._renderRemap();
     });
     on('optZoom', 'click', () => { this.setView(IDENTITY); this._toggleMenu(false); });
     // Force Quit: the Mac's own Force Quit window (⌘⌥Esc), to pick the app that has stopped responding.
@@ -1188,10 +1190,21 @@ export class Viewer {
     menu.hidden = !show;
     this.$('tbMore').setAttribute('aria-expanded', String(show));
     if (show) {
+      this._sectionHeads(menu);
       this._toggleDisplayMap(false);
       this._showToolbar();
       if (!this.$('windowWrap').hidden) this.session.send({ t: 'windows' });
     }
+  }
+
+  // A heading in More whose settings are all hidden here (a guest, a phone, an older Mac) is hidden too.
+  _sectionHeads(menu) {
+    let head = null, any = false;
+    const done = () => { if (head) head.hidden = !any; };
+    for (const el of menu.children) {
+      if (el.classList.contains('menu-head')) { done(); head = el; any = false; } else if (!el.hidden && !el.classList.contains('fine')) any = true;
+    }
+    done();
   }
 
   async _keepAwake() {
@@ -1233,6 +1246,11 @@ export class Viewer {
       clearTimeout(this.captureNoteTimer);
       this.captureNoteTimer = setTimeout(() => this.banners.hide('recapture'), 8000);
     }, 80);
+  }
+
+  // The capture button says what lets go: Esc, or in full screen with the keyboard locked, holding Esc.
+  _captureTitle() {
+    this.$('tbCapture').title = `Capture the mouse (${this.keysLocked ? 'hold Esc to let go' : 'Esc lets go'})`;
   }
 
   // What lets go of a captured mouse, and what Esc does meanwhile.
@@ -1550,8 +1568,9 @@ export class Viewer {
     };
     swipeSelect('optPadSwipe', 'padSwipe', 'Scroll sideways (as on a Mac)');
     swipeSelect('optSwipe', 'swipe', 'Nothing');
-    $('padSwipeWrap').hidden = !!this.touchFirst;
-    $('swipeWrap').hidden = !this.touchFirst && !(navigator.maxTouchPoints > 0);
+    const noInput = this.guest || !this.inputAllowed;
+    $('padSwipeWrap').hidden = !!this.touchFirst || noInput;
+    $('swipeWrap').hidden = (!this.touchFirst && !(navigator.maxTouchPoints > 0)) || noInput;
 
     // This computer's pointer (only with a mouse or touchpad).
     $('hideCursorWrap').hidden = !!this.touchFirst || this.guest;
@@ -1578,6 +1597,7 @@ export class Viewer {
     this._on($('remapEditor'), 'keydown', e => { if (e.key === 'Escape' && !this.remapListen) { e.preventDefault(); this._closeRemap(); } });
     this._on($('remapReset'), 'click', () => this._setRemap({}));
     this._on($('remapAdd'), 'click', () => (this.remapListen ? this._stopRemapListen() : this._listenForRemap()));
+    this._renderRemap();
   }
 
   _setRemap(map) {
@@ -1612,10 +1632,9 @@ export class Viewer {
       e.stopImmediatePropagation();
       this._stopRemapListen();
       if (e.key === 'Escape' && !e.ctrlKey && !e.altKey && !e.metaKey) return;
-      const code = { OSLeft: 'MetaLeft', OSRight: 'MetaRight' }[e.code] ?? e.code;
+      const code = ownCode(e.code);
       if (code in this.remap) return this._renderRemap(code);
-      const swap = !this.apple && this.prefs.get('swapCtrlCmd');
-      const now = swap ? ({ ControlLeft: 'MetaLeft', ControlRight: 'MetaRight', MetaLeft: 'ControlLeft', MetaRight: 'ControlRight' })[code] ?? code : code;
+      const now = keyMap({ swapCtrlCmd: !this.apple && this.prefs.get('swapCtrlCmd') })[code] ?? code;
       const known = MAC_KEYS.some(k => k[0] === now);
       this._setRemap({ ...this.remap, [code]: known ? now : '' });
       this._renderRemap(code);
@@ -1633,8 +1652,10 @@ export class Viewer {
   }
 
   _renderRemap(focusCode) {
-    const swap = !this.apple && this.prefs.get('swapCtrlCmd');
-    this.$('remapSwapNote').textContent = swap ? '"Ctrl acts as \u2318" is on too; a remap here wins over it.' : '';
+    // In More, under the button: what's in effect, at a glance.
+    const n = Object.keys(this.remap).length;
+    this.$('remapSummary').textContent = [!this.apple && this.prefs.get('swapCtrlCmd') ? 'Ctrl acts as \u2318' : '',
+      n ? `${n} key${n === 1 ? '' : 's'} remapped` : ''].filter(Boolean).join(' \u00b7 ') || 'Every key is itself on the Mac.';
     const rows = Object.entries(this.remap).map(([from, to]) => {
       const row = document.createElement('div');
       row.className = 'remap-row';
@@ -1795,6 +1816,7 @@ export class Viewer {
   }
 
   _ownShortcut(e) {
+    if (e.key === 'Escape') this.escSeen = performance.now(); // (see _lostCapture)
     if (this.over) return;
     // A hidden pointer comes back with Esc twice (the first Esc still goes to the Mac).
     if (e.key === 'Escape' && !e.repeat && this.root.classList.contains('nocursor') && !this.pointer?.locked) {
@@ -1908,7 +1930,10 @@ export class Viewer {
     Promise.resolve(req?.call(el, { navigationUI: 'hide' })).then(() => {
       // In full screen Chrome and Edge can pass every key to the page, even ⌘W and Esc (Keyboard Lock API). Then Esc
       // no longer lets go of a captured mouse either: it goes to the Mac, and holding it down lets go.
-      navigator.keyboard?.lock?.().then(() => { this.keysLocked = !!(document.fullscreenElement || document.webkitFullscreenElement); }, () => {});
+      navigator.keyboard?.lock?.().then(() => {
+        this.keysLocked = !!(document.fullscreenElement || document.webkitFullscreenElement);
+        this._captureTitle();
+      }, () => {});
     }, () => {});
   }
 
@@ -1921,6 +1946,7 @@ export class Viewer {
     if (!full) {
       navigator.keyboard?.unlock?.();
       this.keysLocked = false;
+      this._captureTitle();
     }
     this.setView(this.view);
   }

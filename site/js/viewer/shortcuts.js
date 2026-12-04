@@ -176,7 +176,6 @@ export const SWIPE_ACTIONS = {
   tabs: { label: 'Switch browser tabs (⌃Tab)', next: 'nextTab', prev: 'prevTab' },
   off: { label: 'Nothing (scroll sideways)' },
 };
-export const DEFAULT_SWIPE = 'spaces';
 
 // Two-finger swipes on a touchpad arrive as sideways wheel events. One that is clearly sideways and long enough is a
 // swipe (fired once, then the rest of that gesture is swallowed); anything else is scrolling and is passed on.

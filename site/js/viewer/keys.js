@@ -10,6 +10,7 @@ export function modifierBits(e) {
 
 // Old Firefox versions call the ⌘/Windows key "OS".
 const CODE_ALIASES = { OSLeft: 'MetaLeft', OSRight: 'MetaRight' };
+export const ownCode = code => CODE_ALIASES[code] || code;
 const SWAP_CODES = { ControlLeft: 'MetaLeft', ControlRight: 'MetaRight', MetaLeft: 'ControlLeft', MetaRight: 'ControlRight' };
 const SWAP_KEYS = { Control: 'Meta', Meta: 'Control' };
 
@@ -65,7 +66,7 @@ function mappedBits(e, map, held) {
 // `map` (keyMap()) replaces that with the whole remapping; `held`: see mappedBits.
 export function keyMessage(e, { swapCtrlCmd = false, map = null, held = null } = {}) {
   if (e.isComposing || e.keyCode === 229 || e.key === 'Process') return null;
-  const own = CODE_ALIASES[e.code] || e.code;
+  const own = ownCode(e.code);
   if (!own || own === 'Unidentified') return null;
   const codes = map ?? keyMap({ swapCtrlCmd });
   const code = own in codes ? codes[own] : own;

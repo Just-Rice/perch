@@ -251,37 +251,7 @@
       <p class="fine" id="speakersHelp">Only while you're connected. Silent keeps the Mac quiet; you still hear it here.</p>
       <p class="fine" id="speakersNote" hidden>Keeping the Mac's speakers quiet needs macOS 14.2 or later on the Mac.</p>
     </div>
-    <p class="menu-head" id="macHead">The Mac</p>
-    <button type="button" id="optForceQuit" class="btn small" data-icon="warn" hidden>Force Quit an app…</button>
-    <label class="check" id="touchpadWrap" hidden><input type="checkbox" id="optTouchpad"> Touchpad mode</label>
-    <p class="fine" id="touchpadHelp" hidden>Your finger moves the Mac's pointer like a laptop's touchpad; tap to click
-      where the pointer is.</p>
-    <label class="check" id="hideCursorWrap" hidden><input type="checkbox" id="optHideCursor"> Hide this computer's pointer (Esc twice brings it back)</label>
-    <label class="tb-select" id="padSwipeWrap">
-      <span>Two fingers sideways on the touchpad</span>
-      <select id="optPadSwipe" title="What a two-finger swipe sideways on a touchpad does"></select>
-    </label>
-    <label class="tb-select" id="swipeWrap">
-      <span>Three fingers sideways on the screen</span>
-      <select id="optSwipe" title="What a three-finger swipe sideways on a touch screen does"></select>
-    </label>
-    <button type="button" id="optEditKeys" class="btn small" data-icon="keyboard">Choose the keys bar's keys</button>
-    <button type="button" id="optRemap" class="btn small" data-icon="keyboard">Remap keys…</button>
-    <label class="check" id="captureClickWrap" hidden><input type="checkbox" id="optCaptureClick"> Capture the mouse automatically (a click on the screen captures it)</label>
-    <label class="check" id="escToMacWrap" hidden><input type="checkbox" id="optEscToMac"> Esc goes to the Mac too when it lets go of the mouse</label>
-    <label class="tb-select" id="mouseSpeedWrap" hidden>
-      <span>Captured mouse speed</span>
-      <input type="range" id="optMouseSpeed" min="0.2" max="2" step="0.05" value="1" title="How far a captured mouse moves the Mac's pointer">
-      <output id="mouseSpeedValue" for="optMouseSpeed">1×</output>
-    </label>
-    <label class="tb-select" id="scrollSpeedWrap">
-      <span>Scroll speed</span>
-      <input type="range" id="optScrollSpeed" min="0.25" max="3" step="0.05" value="1" title="How far scrolling goes on the Mac">
-      <output id="scrollSpeedValue" for="optScrollSpeed">1×</output>
-    </label>
-    <label class="check" id="autoReconnectWrap"><input type="checkbox" id="optAutoReconnect"> Reconnect by itself if the connection drops</label>
-    <label class="check" id="swapWrap"><input type="checkbox" id="optSwap"> Ctrl acts as ⌘ (Command)</label>
-    <p class="fine" id="swapHelp">Ctrl+C copies, Ctrl+V pastes, as on this keyboard. Turn off to send Ctrl itself.</p>
+    <p class="menu-head">Picture</p>
     <label class="tb-select" id="windowWrap" hidden>
       <span>Show</span>
       <select id="optWindow" title="Show the whole screen or one window"><option value="">The whole screen</option></select>
@@ -296,12 +266,47 @@
       </select>
     </label>
     <p class="fine" id="shapeHelp" hidden></p>
+    <button type="button" id="optZoom" class="btn small" data-icon="zoom">Zoom back out</button>
+    <button type="button" id="optKeyframe" class="btn small" data-icon="refresh">Refresh the picture</button>
+
+    <p class="menu-head">Mouse and touch</p>
+    <label class="check" id="touchpadWrap" hidden><input type="checkbox" id="optTouchpad"> Touchpad mode</label>
+    <p class="fine" id="touchpadHelp" hidden>Your finger moves the Mac's pointer like a laptop's touchpad; tap to click
+      where the pointer is.</p>
+    <label class="check" id="hideCursorWrap" hidden><input type="checkbox" id="optHideCursor"> Hide this computer's pointer (Esc twice brings it back)</label>
+    <label class="check" id="captureClickWrap" hidden><input type="checkbox" id="optCaptureClick"> Capture the mouse automatically (a click on the screen captures it)</label>
+    <label class="check" id="escToMacWrap" hidden><input type="checkbox" id="optEscToMac"> Esc goes to the Mac too when it lets go of the mouse</label>
+    <label class="tb-select" id="mouseSpeedWrap" hidden>
+      <span>Mouse speed</span>
+      <input type="range" id="optMouseSpeed" min="0.2" max="2" step="0.05" value="1" title="How far a captured mouse moves the Mac's pointer (while it is captured)">
+      <output id="mouseSpeedValue" for="optMouseSpeed">1×</output>
+    </label>
+    <label class="tb-select" id="scrollSpeedWrap">
+      <span>Scroll speed</span>
+      <input type="range" id="optScrollSpeed" min="0.25" max="3" step="0.05" value="1" title="How far scrolling goes on the Mac">
+      <output id="scrollSpeedValue" for="optScrollSpeed">1×</output>
+    </label>
+    <label class="tb-select" id="padSwipeWrap">
+      <span>Two-finger swipe</span>
+      <select id="optPadSwipe" title="What a two-finger swipe sideways on the touchpad does"></select>
+    </label>
+    <label class="tb-select" id="swipeWrap">
+      <span>Three-finger swipe</span>
+      <select id="optSwipe" title="What a three-finger swipe sideways on a touch screen does"></select>
+    </label>
+
+    <p class="menu-head">Keyboard</p>
+    <button type="button" id="optRemap" class="btn small" data-icon="keyboard">Remap keys…</button>
+    <p class="fine" id="remapSummary"></p>
+    <button type="button" id="optEditKeys" class="btn small" data-icon="keyboard">Choose the keys bar's keys</button>
+
+    <p class="menu-head">The Mac</p>
+    <button type="button" id="optForceQuit" class="btn small" data-icon="warn" hidden>Force Quit an app…</button>
     <label class="check" id="clipSyncWrap" hidden><input type="checkbox" id="optClipSync"> Share the clipboard (copy on either side, paste on the other)</label>
     <button type="button" id="optPaste" class="btn small" data-icon="paste" hidden>Paste on the Mac</button>
     <button type="button" id="optCopy" class="btn small" data-icon="copy" hidden>Copy the Mac's clipboard</button>
     <button type="button" id="optMic" class="btn small" data-icon="mic" aria-pressed="false" hidden>Talk through your Mac</button>
-    <button type="button" id="optZoom" class="btn small" data-icon="zoom">Zoom back out</button>
-    <button type="button" id="optKeyframe" class="btn small" data-icon="refresh">Refresh the picture</button>
+    <label class="check" id="autoReconnectWrap"><input type="checkbox" id="optAutoReconnect"> Reconnect by itself if the connection drops</label>
   </div>
 
   <div id="banners" class="banners" aria-live="polite"></div>
@@ -357,7 +362,11 @@
       <h2 id="remapTitle">Remap keys</h2>
       <button type="button" id="remapDone" class="btn small primary">Done</button>
     </div>
-    <p class="fine">Make a key on this keyboard press a different one on your Mac: Alt as ⌃ Control, say. <span id="remapSwapNote"></span></p>
+    <label class="check" id="swapWrap"><input type="checkbox" id="optSwap"> Ctrl acts as ⌘ (Command)</label>
+    <p class="fine" id="swapHelp">Ctrl+C copies, Ctrl+V pastes, as on this keyboard (and ⌘'s place, Search or the Windows key, is ⌃
+      Control). Turn off to send Ctrl itself.</p>
+    <p class="fine">Make any key on this keyboard press a different one on your Mac: Alt as ⌃ Control, say. A key
+      chosen here wins over the setting above.</p>
     <div id="remapList" class="remap-list"></div>
     <p class="fine" id="remapEmpty">No keys remapped yet.</p>
     <button type="button" id="remapAdd" class="btn small" aria-live="polite">Add a key: press it on this keyboard</button>

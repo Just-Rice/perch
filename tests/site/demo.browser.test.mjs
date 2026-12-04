@@ -764,9 +764,12 @@ test('Windows keyboard: "Ctrl acts as ⌘" is on by default and swaps Control an
   await page.waitFor(`window.__perch.demoMessages.slice(${n}).filter(m => m.t === 'k').length >= 4`);
   assert.deepEqual((await messages(page, n)).filter(m => m.t === 'k').map(m => `${m.c}${m.d ? '↓' : '↑'}${m.m}`),
     ['MetaLeft↓8', 'KeyC↓8', 'KeyC↑8', 'MetaLeft↑0'], 'Ctrl+C arrives as ⌘C');
-  // Turn it off in the More menu: Control is Control again.
+  // Turn it off in More › Remap keys: Control is Control again. (More shows that it's on.)
   await page.click('#tbMore');
+  assert.match(await page.text('#remapSummary'), /Ctrl acts as \u2318/);
+  await page.click('#optRemap');
   await page.click('#optSwap');
+  await page.click('#remapDone');
   await page.click(null, { x: 640, y: 400 });
   n = await count(page);
   await page.keyDown('Control', 'ControlLeft', 2);
@@ -1051,7 +1054,8 @@ test('desktop: the toolbar on any edge, chosen keys, swipes, a hidden pointer an
   const mid = { x: surf.left + surf.width / 2, y: surf.top + surf.height / 2 };
   n = await count(page);
   for (let i = 0; i < 8; i++) { await page.mouse('mouseWheel', mid.x, mid.y, { deltaX: 40, deltaY: 0 }); await sleep(16); }
-  await sleep(100);
+  await page.waitFor(`window.__perch.demoMessages.slice(${n}).some(m => m.t === 'w')`, { what: 'a sideways scroll' });
+  await sleep(300); // every scroll sent before the next part counts
   const scrolled = (await messages(page, n)).filter(m => m.t === 'k' || m.t === 'w');
   assert.ok(scrolled.length && scrolled.every(m => m.t === 'w' && m.dx > 0), 'scrolls, no keys');
   assert.equal(await page.eval(`document.getElementById('padSwipeWrap').hidden`), false);

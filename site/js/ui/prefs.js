@@ -10,6 +10,9 @@ export const PREFS_KEY = 'perch.prefs.v1';
 export const PER_MAC = ['quality', 'shape', 'mouseSpeed', 'scrollSpeed'];
 const MAX_MACS = 30; // the Macs whose own choices are kept (the least recently changed go first)
 
+// How far a captured mouse and scrolling go on the Mac, smallest and largest (1 = as on this screen).
+export const MOUSE_SPEED = [0.2, 2], SCROLL_SPEED = [0.25, 3];
+
 export function defaultPrefs({ apple = false } = {}) {
   return {
     quality: DEFAULT_QUALITY, swapCtrlCmd: !apple, backupName: '', volume: 1, muted: false, stats: false,
@@ -47,8 +50,8 @@ const CHECKS = {
   swipe: v => (typeof v === 'string' ? v : undefined),
   padSwipe: v => (typeof v === 'string' ? v : undefined),
   shape: v => (['fit', 'fill', 'stretch'].includes(v) ? v : undefined),
-  mouseSpeed: range(0.2, 2),
-  scrollSpeed: range(0.25, 3),
+  mouseSpeed: range(...MOUSE_SPEED),
+  scrollSpeed: range(...SCROLL_SPEED),
   keyRemap: v => (v && typeof v === 'object' && !Array.isArray(v) ? v : undefined), // cleaned where it's used (cleanRemap)
 };
 

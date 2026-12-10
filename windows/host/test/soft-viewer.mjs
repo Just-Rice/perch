@@ -70,8 +70,9 @@ export class SoftViewer {
   async open({ route, hostId, sigKey, macName, pairId, guestId, guestSecret, pv = PROTO, tamper = {}, timeoutMs = 15000, rawHello = null,
     extra = {}, answerExtra = {}, onOffer = null }) {
     this.route = route;
-    const topic = route === 'backup' ? await nameTopic(macName) : route === 'guest' ? await guestTopic(guestId) : await hostTopic(hostId);
-    const key = route === 'backup' ? await nameEnvelopeKey(macName) : route === 'guest' ? await guestEnvelopeKey(guestSecret)
+    const byName = route === 'backup' || (route === 'resume' && !hostId);
+    const topic = byName ? await nameTopic(macName) : route === 'guest' ? await guestTopic(guestId) : await hostTopic(hostId);
+    const key = byName ? await nameEnvelopeKey(macName) : route === 'guest' ? await guestEnvelopeKey(guestSecret)
       : await hostEnvelopeKey(sigKey);
     this.rv = new Rendezvous({ brokers: this.brokers });
     await this.rv.start(5000);
@@ -278,6 +279,17 @@ export class SoftViewer {
     const proof = await bindProof(guestSecret, 'guest', this.bind);
     this.send({ t: 'guest1', proof: toB64url(proof) });
     return this.next(['ready', 'denied']);
+  }
+
+  // Back after a drop, with the ticket from the last ready ({id, key}); resolves to ready or denied. `macProof` is set to
+  // whether the Mac proved it holds the ticket too.
+  async signInResume({ id, key }) {
+    const k = fromB64url(key);
+    const proof = await bindProof(k, 'resume', this.bind);
+    this.send({ t: 'resume1', id, proof: toB64url(proof) });
+    const m = await this.next(['ready', 'denied']);
+    if (m.t === 'ready') this.macProof = m.resumed === toB64url(await bindProof(k, 'resume mac', this.bind));
+    return m;
   }
 
   async signInPair({ pairId, pairSecret, code, createOverrides = {}, beforeCode, origin }) {

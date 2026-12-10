@@ -3,6 +3,7 @@
 //   passkey: hi → assert (WebAuthn over bind) → totp → code → ready
 //   backup:  hi → opaque1 → opaque2 → opaque3 (proof over bind) → totp → code → ready
 //   pair:    hi → pair1 (proof over bind) → pair-options → pair-cred (new passkey) → totp → code → paired → ready
+//   resume:  hi → resume1 (proof over bind, with the ticket from the last ready) → ready (with the Mac's own proof)
 //
 // `ui` provides the screens (ui/screens.js): askPasskey, askCreate, askCode and stage. Every wait on the person goes
 // through conn.guard(), so if the PC gives up meanwhile (2-minute limit, a bye) the flow stops at once.
@@ -48,6 +49,23 @@ export async function signIn(conn, ctx, ui) {
     await backupSteps(conn, ctx, ui);
   } else if (ctx.route === 'pair') {
     await pairSteps(conn, ctx, ui, hi);
+  } else if (ctx.route === 'resume') {
+    // Back after the connection dropped, with the ticket the Mac gave at the last sign-in (host controller.mjs,
+    // "resume tickets"). The Mac must show it holds the ticket too before anything is shown or typed: a resume has no
+    // password exchange or certificate pin to say this is the real Mac.
+    const key = fromB64url(ctx.resume.key);
+    const proof = await bindProof(key, 'resume', conn.bind);
+    conn.send(ctx.withView({ t: 'resume1', id: ctx.resume.id, proof: toB64url(proof) }));
+    ui.stage('verifying');
+    const m = await conn.next(['ready', 'denied'], REPLY_MS);
+    if (m.t === 'denied') throw deniedError(m);
+    const want = await bindProof(key, 'resume mac', conn.bind);
+    let got = null;
+    try { got = typeof m.resumed === 'string' ? fromB64url(m.resumed) : null; } catch {}
+    if (!got || got.length !== want.length || !got.every((b, i) => b === want[i])) {
+      throw new PerchError('protocol', { message: 'the Mac did not prove it holds the resume ticket' });
+    }
+    return { hi, ready: m };
   } else if (ctx.route === 'guest') {
     // A guest link is its own pass: prove we hold it, on this connection, and start watching. No passkey, no code.
     const proof = await bindProof(ctx.guest.guestSecret, 'guest', conn.bind);

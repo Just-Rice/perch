@@ -281,6 +281,20 @@ input: false` (no passkey, no code: the link is the pass). Up to 3 guests at onc
 as the owner's viewer (or the main display when the owner isn't connected); their input and every control message
 except `ping` and `keyframe` are ignored. Stopping the link or its running out ends them with `bye removed`.
 
+**Resume** (`route:"resume"`, after a dropped connection). Every `ready` for the owner's own viewer (not a guest's)
+carries `resume: {id, key}`: a 16-byte id and a 32-byte key, both random, kept only in the Mac's memory and the
+page's (never written down). If the connection then drops, the page connects again by itself, by the same meeting
+point it came by (the host topic, or the name topic after a backup sign-in), with `route:"resume"`, and after `hi`
+sends `{t:"resume1", id, proof: HMAC-SHA256(key, "perch resume v1" ‖ bind)}`. The Mac answers `ready` with
+`resumed: HMAC-SHA256(key, "perch resume mac v1" ‖ bind)`, which the page checks before showing anything: a resume has
+no password exchange or certificate pin of its own to say it reached the real Mac. The resumed session takes the
+route and device of the one it resumes (no passkey, password or code) and gets a new ticket. A ticket works once, and
+only while its session is on or for 5 minutes after that session ended because its connection dropped. Any other end
+(leaving, Disconnect, another device taking over, idle, pausing), removing a device or site, changing the backup
+password, backup sign-in or the code settings, setting up the authenticator app again and restarting forget every
+ticket. An unknown, used, late or wrong ticket gets `denied resume-expired`, and the page signs in the usual way
+instead.
+
 **Sites.** A Mac accepts passkey sign-ins and pairings only from its list of sites: `https://just-rice.github.io`
 always, its own Worker relay's address once that relay is saved (the relay serves the site too), plus any the owner
 added in Setup (`config.sites`: `{origin, url}`, https and a domain name only). A passkey

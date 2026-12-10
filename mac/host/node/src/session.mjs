@@ -31,8 +31,8 @@ const B64_RE = /^[A-Za-z0-9+/]*={0,2}$/;
 export const STATUS_EVERY_MS = 2000;
 export const MAX_CODE_TRIES = 3;
 export const BYE_REASONS = ['signed-in-elsewhere', 'paused', 'quit', 'idle', 'removed', 'disconnected'];
-const ROUTE_TEXT = { passkey: 'passkey', backup: 'backup password', pair: 'pairing', guest: 'guest link' };
-const FIRST_STEP = { passkey: 'assert', backup: 'opaque1', pair: 'pair1', guest: 'guest1' };
+const ROUTE_TEXT = { passkey: 'passkey', backup: 'backup password', pair: 'pairing', guest: 'guest link', resume: 'resume' };
+const FIRST_STEP = { passkey: 'assert', backup: 'opaque1', pair: 'pair1', guest: 'guest1', resume: 'resume1' };
 const CLOSE_DELAY_MS = 250;
 
 const seconds = ms => Math.max(1, Math.ceil(ms / 1000));
@@ -219,9 +219,10 @@ export class Session {
     const v = msg.view;
     if (v && typeof v === 'object' && Number.isFinite(v.edge)) this.earlyView = { edge: v.edge, ...(Number.isFinite(v.kbps) ? { kbps: v.kbps } : {}) };
     const expect = { assert: 'assert', opaque1: 'opaque1', opaque3: 'opaque3', pair1: 'pair1', 'pair-cred': 'pair-cred', code: 'code',
-      guest1: 'guest1' }[this.step];
+      guest1: 'guest1', resume1: 'resume1' }[this.step];
     if (msg.t !== expect && !(this.step === 'opaque3' && msg.t === 'opaque-fail')) return this._protocol(`${msg.t} during ${this.step}`);
     if (this.step === 'guest1') return this._guest1(msg);
+    if (this.step === 'resume1') return this._resume1(msg);
     const locked = this.auth.lockedFor(this.route);
     if (locked > 0 && this.step !== 'opaque3' && this.step !== 'pair-cred') {
       return this._deny('locked-out', { retryAfter: seconds(locked) });
@@ -345,6 +346,30 @@ export class Session {
     this._signedIn();
   }
 
+  // Back after a dropped connection (controller.mjs, "resume tickets"): the viewer proves, over this connection, that
+  // it holds the ticket the Mac gave it when it last signed in. A ticket is used once, and only for a few minutes after
+  // the drop. The Mac proves it too (in 'ready'), since a resumed viewer has no password exchange or certificate pin
+  // to tell it this is the real Mac.
+  async _resume1(msg) {
+    const ticket = typeof msg.id === 'string' ? this.hub.takeResume?.(msg.id) : null;
+    let given = null;
+    try { given = typeof msg.proof === 'string' && msg.proof.length <= 64 ? fromB64url(msg.proof) : null; } catch {}
+    if (!ticket || !given || !equalBytes(given, await bindProof(ticket.key, 'resume', this.bind))) {
+      this.log?.info(`resume refused: ${ticket ? 'the proof did not match' : 'no such ticket (used, expired, or from before a restart)'}`);
+      if (ticket) this.auth.note('failure', `A resumed session's proof did not match this connection (${this.label})`);
+      return this._deny('resume-expired');
+    }
+    this.resumedProof = toB64url(await bindProof(ticket.key, 'resume mac', this.bind));
+    if (this.state === 'ended') return;
+    // From here on it is the session it resumes: the same way in, the same device.
+    this.resumed = ticket;
+    this.route = ticket.route;
+    this.deviceId = ticket.deviceId;
+    this.deviceLabel = ticket.deviceLabel;
+    if (this.deviceId) this.store.updateDevice(this.deviceId, { lastUsedAt: new Date(this.now()).toISOString() });
+    this._signedIn();
+  }
+
   async _pair1(msg) {
     try {
       await this.auth.checkPairProof(msg.pairId, msg.proof, this.bind, this);
@@ -433,8 +458,9 @@ export class Session {
     this.lastInputAt = this.now();
     const how = this.route === 'backup' ? 'the backup password' : this.route === 'pair' ? 'a new passkey' : 'a passkey';
     const who = this.deviceLabel && this.deviceLabel !== this.label ? `${this.label} (${this.deviceLabel})` : this.label;
-    this.store.activity(this.guest ? 'guest' : 'sign-in', this.guest ? `A guest started watching: ${this.label}` : `Signed in with ${how}: ${who}`);
-    this.log?.info(`signed in (${this.route})`);
+    this.store.activity(this.guest ? 'guest' : 'sign-in', this.guest ? `A guest started watching: ${this.label}`
+      : this.resumed ? `Back after the connection dropped: ${who}` : `Signed in with ${how}: ${who}`);
+    this.log?.info(`signed in (${this.resumed ? `resumed, ${this.route}` : this.route})`);
     const path = this.peer.route?.();
     if (path) this.log?.info(`route: ${ROUTE_WORDS[path.kind].toLowerCase()} (${path.local} ↔ ${path.remote})`);
     // Which H.264 profile this viewer agreed to, known before the Mac is asked for a picture (the Worker relay has no
@@ -453,7 +479,8 @@ export class Session {
     // Over the Worker relay, whole frames go over the WebSocket instead of RTP (wsrelay.mjs).
     this.media = this.peer.createMediaSender ? this.peer.createMediaSender(mediaOptions)
       : new MediaSender({ video: this.peer.videoSender, audio: this.peer.audioSender, ...mediaOptions });
-    this._send({ t: 'ready', name: this.store.macName, hv: this.hub.hv, ...info });
+    // A resumed viewer is told the Mac holds the ticket too (see _resume1).
+    this._send({ t: 'ready', name: this.store.macName, hv: this.hub.hv, ...info, ...(this.resumedProof ? { resumed: this.resumedProof } : {}) });
     this.media.start();
     if (this.earlyView && !this.guest) this._handleReady({ t: 'view', ...this.earlyView });
     // Rates are measured over each status period. A status sent early because something changed (capture started,

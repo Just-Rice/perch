@@ -109,6 +109,8 @@ async function nextWhere(v, type, pred, timeoutMs = 5000) {
   }
 }
 
+const pick = m => ({ t: m.t, reason: m.reason });
+
 async function refusal(promise) {
   try {
     await promise;
@@ -455,6 +457,78 @@ test('backup sign-in: wrong password, right password and code; its lockout leave
   st = await app.call('state');
   assert.deepEqual([st.macName, st.backup.set, st.backup.on], [newName, false, false]);
   assert.equal((await app.call('debug')).signaling.listening.name, null);
+});
+
+test('resume: a dropped viewer comes back with its ticket, once; leaving or a settings change forgets it', async (t) => {
+  const ctx = await pairedHost(t);
+  const { app, macName } = ctx;
+  const password = await app.call('suggestPassword');
+  await setBackupPassword(app, password);
+  await app.call('updateSettings', { codeWithBackup: false });
+  const gone = () => app.waitFor(async () => (await app.call('state')).session === null, { what: 'the session to end' });
+
+  const first = viewer(t, { label: 'Chromebook' });
+  await first.open({ route: 'backup', macName });
+  const ready = await first.signInBackup({ password });
+  assert.equal(ready.t, 'ready', JSON.stringify(ready));
+  assert.match(ready.resume?.id ?? '', /^[A-Za-z0-9_-]{22}$/);
+  assert.match(ready.resume?.key ?? '', /^[A-Za-z0-9_-]{43}$/);
+  await first.close(); // the connection drops (no bye)
+  await gone();
+
+  // Back by itself: no password, and the Mac proves it holds the ticket too.
+  const back = viewer(t, { label: 'Chromebook' });
+  const hi = await back.open({ route: 'resume', macName });
+  assert.equal(hi.route, 'resume');
+  const again = await back.signInResume(ready.resume);
+  assert.equal(again.t, 'ready', JSON.stringify(again));
+  assert.equal(back.macProof, true, 'the Mac proved it holds the ticket');
+  await back.waitForMedia(m => m.keyframes >= 1);
+  let st = await app.call('state');
+  assert.equal(st.session.route, 'backup', 'it is the session it resumes');
+  assert.ok(st.activity.some(a => a.kind === 'sign-in' && /Back after the connection dropped/.test(a.text)));
+  assert.notEqual(again.resume.id, ready.resume.id, 'a new ticket for next time');
+
+  // A ticket works once.
+  const twice = viewer(t);
+  await twice.open({ route: 'resume', macName });
+  assert.deepEqual(pick(await twice.signInResume(ready.resume)), { t: 'denied', reason: 'resume-expired' });
+
+  // A wrong proof for a live ticket is refused (and uses it up).
+  const forged = viewer(t);
+  await forged.open({ route: 'resume', macName });
+  const r = await forged.signInResume({ id: again.resume.id, key: ready.resume.key });
+  assert.equal(r.reason, 'resume-expired');
+  st = await app.call('state');
+  assert.equal(st.session?.route, 'backup', 'the resumed session is still on');
+
+  // Leaving on purpose forgets the ticket.
+  back.send({ t: 'bye' });
+  await gone();
+  const afterBye = viewer(t);
+  await afterBye.open({ route: 'resume', macName });
+  assert.equal((await afterBye.signInResume(again.resume)).reason, 'resume-expired');
+
+  // Disconnect in the menu forgets it too.
+  const cut = viewer(t);
+  await cut.open({ route: 'backup', macName });
+  const readyCut = await cut.signInBackup({ password });
+  await app.call('disconnect');
+  await gone();
+  const afterCut = viewer(t);
+  await afterCut.open({ route: 'resume', macName });
+  assert.equal((await afterCut.signInResume(readyCut.resume)).reason, 'resume-expired');
+
+  // A drop, then a sign-in setting changes: forgotten.
+  const third = viewer(t);
+  await third.open({ route: 'backup', macName });
+  const ready3 = await third.signInBackup({ password });
+  await third.close();
+  await gone();
+  await app.call('updateSettings', { codeWithBackup: true });
+  const afterChange = viewer(t);
+  await afterChange.open({ route: 'resume', macName });
+  assert.equal((await afterChange.signInResume(ready3.resume)).reason, 'resume-expired');
 });
 
 test('backup sign-in checked at the meeting point: a wrong password is known before connecting, and still counts', async (t) => {

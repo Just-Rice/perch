@@ -155,9 +155,11 @@ export class Connection {
   async open() {
     const { route } = this;
     this.onStage('finding');
-    const topic = route === 'backup' ? await nameTopic(this.macName) : route === 'guest' ? await guestTopic(this.guestId)
+    // (A resume goes the way the session it resumes came: by name after the backup password, else by the Mac's id.)
+    const byName = route === 'backup' || (route === 'resume' && !this.hostId);
+    const topic = byName ? await nameTopic(this.macName) : route === 'guest' ? await guestTopic(this.guestId)
       : await hostTopic(this.hostId);
-    const key = route === 'backup' ? await nameEnvelopeKey(this.macName) : route === 'guest' ? await guestEnvelopeKey(this.guestSecret)
+    const key = byName ? await nameEnvelopeKey(this.macName) : route === 'guest' ? await guestEnvelopeKey(this.guestSecret)
       : await hostEnvelopeKey(this.sigKey);
     this._check();
     this.rdv = this.rendezvous ?? new Rendezvous({ brokers: this.brokers, log: this.log });

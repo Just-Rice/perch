@@ -302,17 +302,17 @@ async function runSession(app, target) {
     : shownName ? `Connecting to ${shownName}` : 'Connecting to your PC');
 
   const ids = route === 'pair' ? { hostId: pair.hostId, sigKey: pair.sigKey }
-    : route === 'passkey' ? { hostId: fromB64url(mac.hostId), sigKey: fromB64url(mac.sigKey) } : {};
+    : (route === 'passkey' || route === 'resume') && mac ? { hostId: fromB64url(mac.hostId), sigKey: fromB64url(mac.sigKey) } : {};
   // The PC's certificate pin, from its passkey, a remembered PC or the pairing link: only that PC is trusted.
   const pin = route === 'pair' ? pair.pin ?? null : route === 'guest' ? target.guest.pin ?? null
-    : route === 'passkey' && mac?.pin ? fromB64url(mac.pin) : null;
+    : (route === 'passkey' || route === 'resume') && mac?.pin ? fromB64url(mac.pin) : null;
   // Where to look for the PC: this page's own relay (when the owner's relay serves this copy of the site), the
   // relay the PC named last time, then the public brokers.
   const run = app.run = {};
   const own = await app.ownBroker;
   if (app.run !== run) return; // cancelled, or another session started, while we waited
   // (For the backup sign-in, the relay the PC of that name named last time.)
-  const lastBackup = route === 'backup' ? app.prefs.get('backupRelay') : null;
+  const lastBackup = route === 'backup' || (route === 'resume' && !mac) ? app.prefs.get('backupRelay') : null;
   const named = mac?.relay ?? (lastBackup && lastBackup.name === target.macName ? lastBackup.relay : null);
   const known = named && relayBase(named, { allowLocal: env.allowLocalRelay }) === named ? relayBroker(named) : null;
   const brokers = [...new Set([own, known, ...env.brokers].filter(Boolean))];
@@ -341,6 +341,7 @@ async function runSession(app, target) {
     route, rpId: env.rpId, label: app.label, credentialId: mac?.credentialId, password: target.password, pair, early, prefs: app.prefs,
     guest: target.guest ?? null,
     quick: target.quick ?? null,
+    resume: target.resume ?? null,
     alwaysTap: env.params.get('tap') === '1',
     offerBackup: !!target.offerBackup,
     onHi: hi => ui.setMacName(hi.name),
@@ -362,8 +363,11 @@ async function runSession(app, target) {
     if (saved) saved = app.macs.update(saved.hostId, { name, lastUsed: Date.now(), relay }) || saved;
     if (route === 'backup') app.prefs.set('backupRelay', relay ? { name: target.macName, relay } : null);
     // What "Reconnect" does later: a paired or known PC signs in with its passkey; backup asks for the password again.
-    const again = route === 'guest' ? { route: 'guest', guest: target.guest }
+    const again = route === 'resume' ? { ...target.fallback } : route === 'guest' ? { route: 'guest', guest: target.guest }
       : saved ? { route: 'passkey', mac: saved } : { route: 'backup-form', macName: target.macName };
+    // "Reconnect" can come back with this (signin.js, resume), without signing in again: kept only in this page's memory.
+    const r = ready.resume;
+    again.resume = route !== 'guest' && r && typeof r.id === 'string' && typeof r.key === 'string' ? { id: r.id, key: r.key } : null;
     startViewer(app, conn, hi, ready, again);
   } catch (e) {
     if (app.conn !== conn) return;
@@ -381,6 +385,9 @@ async function runSession(app, target) {
     }
     if (e.kind === 'cancelled') return showHome(app);
     if (e.kind === 'use-backup') return showPairChoice(app, target, e.name);
+    // A resume the PC no longer takes (used, too late, Roost restarted, settings changed), or one that didn't get
+    // through: sign in the usual way instead.
+    if (route === 'resume') return retry(app, { ...target.fallback, resume: null });
     showFailure(app, e, target);
   }
 }
@@ -460,6 +467,7 @@ function showMessage(app, m, target) {
 }
 
 function retry(app, target) {
+  if (target.route === 'resume') return runSession(app, target);
   if (target.route === 'backup' || target.route === 'backup-form') return showBackup(app, { name: target.macName });
   if (target.route === 'passkey') {
     // Use the freshest copy (the name may have arrived since).
@@ -470,6 +478,15 @@ function retry(app, target) {
 }
 
 // --- the viewer ---
+
+// How to get back to the Mac after this session ends: with its resume ticket if it has one (used once: a second try
+// signs in the usual way), else the way it came.
+function comeBack(again) {
+  const resume = again.resume;
+  if (!resume) return again;
+  again.resume = null;
+  return { route: 'resume', resume, mac: again.mac, macName: again.macName, fallback: { ...again, resume: null } };
+}
 
 function startViewer(app, conn, hi, ready, again) {
   $('app').hidden = true;
@@ -488,7 +505,7 @@ function startViewer(app, conn, hi, ready, again) {
       viewer.destroy();
       cancel(app);
     },
-    onReconnect: () => retry(app, again),
+    onReconnect: () => retry(app, comeBack(again)),
     onHome: () => showHome(app),
   });
   app.viewer = viewer;

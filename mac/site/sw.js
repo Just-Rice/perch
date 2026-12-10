@@ -14,7 +14,7 @@
 // 10-minute cache has run out, which for a page opened now and then it nearly always has (December 2026).
 const PAGES = {
   'connect.html': {
-    'version': 'e96e7118e18002dd',
+    'version': '732029a6d985be17',
     'files': {
       'img/icon.svg': '7c1bc6f40ab04584',
       'app.webmanifest': 'f41b3b617a41d76a',
@@ -24,14 +24,14 @@ const PAGES = {
       'css/platform.css': 'a81024046cd583f3',
       'js/platform.js': '0c5a35b6260841e4',
       'js/connect.js': '90ff2068fd7a412e',
-      'js/ui/app.js': '65408c2719933199',
+      'js/ui/app.js': 'bb3dd1d7f062f342',
       'js/ui/env.js': '1d181bcf8ad24ce3',
       'js/ui/macs.js': 'f72a3ad2a4dbbcc9',
       'js/ui/prefs.js': 'b6a2edab6607529e',
       'js/ui/device.js': 'a12f18f9118a8f74',
       'js/ui/pairlink.js': '96c396551c7b1374',
-      'js/ui/connection.js': '552e948360051605',
-      'js/ui/signin.js': '135db4dc45a0ab86',
+      'js/ui/connection.js': '5dc9da59792c4c74',
+      'js/ui/signin.js': 'd2d433f564857dee',
       'js/ui/screens.js': 'be74215157d4ecd9',
       'js/ui/passkey.js': '542a1e96312b18e7',
       'js/ui/quick.js': '7c0c3918fa07a9b5',
@@ -69,7 +69,7 @@ const PAGES = {
     }
   },
   'windows/connect.html': {
-    'version': '0cac845616e9cf97',
+    'version': 'bba017e43cc9802f',
     'files': {
       'windows/img/icon.svg': '4b5e1119b2797e1a',
       'windows/app.webmanifest': '8d76459d144faf50',
@@ -80,14 +80,14 @@ const PAGES = {
       'windows/css/platform.css': 'a81024046cd583f3',
       'windows/js/platform.js': '0c5a35b6260841e4',
       'windows/js/connect.js': '379c1c8f6cedcb4d',
-      'windows/js/ui/app.js': '776f7b9e6abae630',
+      'windows/js/ui/app.js': '3603ddebb7097b51',
       'windows/js/ui/env.js': 'e7a45207aba6d25e',
       'windows/js/ui/macs.js': 'e71731168e9c2759',
       'windows/js/ui/prefs.js': '82ad4d892bf22bdd',
       'windows/js/ui/device.js': 'a12f18f9118a8f74',
       'windows/js/ui/pairlink.js': '9aad8da10f03e2af',
-      'windows/js/ui/connection.js': 'f267130f4b29bfc9',
-      'windows/js/ui/signin.js': '5a9bf865c44673a4',
+      'windows/js/ui/connection.js': 'eb76c86ffcc3edc3',
+      'windows/js/ui/signin.js': 'da6aa4822a029926',
       'windows/js/ui/screens.js': '6660e2fdbf3f6408',
       'windows/js/ui/passkey.js': 'd9f5eb50957f1069',
       'windows/js/ui/quick.js': 'f3b3088c8bcfca8f',

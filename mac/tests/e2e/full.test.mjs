@@ -330,6 +330,35 @@ test('a dropped connection reconnects by itself (a guest link: no sign-in to wai
   assert.deepEqual(page.problems(), []);
 });
 
+test('a dropped backup sign-in comes back by itself: no password, no code', async () => {
+  const { macName } = await app.call('state');
+  const page = await openPage(stack, `${stack.base}connect.html?${testParams()}`, { name: 'backup-drop' });
+  await page.waitScreen('home');
+  await page.click('#btnBackup');
+  await page.waitScreen('backup');
+  await page.eval(`document.getElementById('macName').value = ''`);
+  await page.click('#macName');
+  await page.type(macName);
+  await page.click('#password');
+  await page.type('amber-otter-quietly-sings-loud');
+  await page.click('#btnBackupGo');
+  await enterCode(page);
+  await assertPlaying(page);
+  await page.eval(`window.__perch.conn._shutdown({ kind: 'lost' })`);
+  await page.waitFor(`!document.getElementById('ended').hidden`, { what: 'the ended card' });
+  assert.match(await page.text('#endedAutoText'), /Reconnecting by itself/);
+  const t0 = Date.now();
+  await page.waitFor(`!document.getElementById('viewer').hidden && document.getElementById('ended').hidden`,
+    { what: 'connected again', timeoutMs: 20000 });
+  await assertPlaying(page);
+  console.log(`back ${Date.now() - t0} ms after the countdown ended`);
+  const st = await app.call('state');
+  assert.equal(st.session?.route, 'backup');
+  assert.ok(st.activity.some(a => /Back after the connection dropped/.test(a.text)), 'resumed, not signed in again');
+  await page.eval(`window.__perch.conn.close({ bye: true })`);
+  assert.deepEqual(page.problems(), []);
+});
+
 test('a guest link: the page watches with no sign-in, shows it is view only, and can control nothing', async () => {
   const { link } = await app.call('guestStart', 30);
   assert.match(link, /connect\.html#guest=[A-Za-z0-9_-]+$/);

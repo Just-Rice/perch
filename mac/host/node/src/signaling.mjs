@@ -122,7 +122,8 @@ export class Signaling {
     const { sid, pv, route } = msg;
     if (typeof sid !== 'string' || !ID16_RE.test(sid)) return this._drop('bad sid');
     if (!Number.isInteger(pv) || pv < 0) return this._drop('bad pv');
-    const routes = kind === 'host' ? ['passkey', 'pair'] : kind === 'guest' ? ['guest'] : ['backup'];
+    // resume: back after a dropped connection, on whichever topic it first came by (controller.mjs, "resume tickets").
+    const routes = kind === 'host' ? ['passkey', 'pair', 'resume'] : kind === 'guest' ? ['guest'] : ['backup', 'resume'];
     if (!routes.includes(route)) return this._drop(`route ${route} on the ${kind} topic`);
     if (route === 'pair' && (typeof msg.pairId !== 'string' || !ID16_RE.test(msg.pairId))) return this._drop('bad pairId');
 

@@ -15,6 +15,8 @@ import { WorkerRelay, WsPeer, openEarly } from './wsrelay.mjs';
 import { roomUrl, roomAuth, relayBroker } from '../../site/js/shared/wsrelay.js';
 import { Signaling } from './signaling.mjs';
 import { silentLog } from './log.mjs';
+import { randomBytes } from 'node:crypto';
+import { toB64url } from '../../site/js/shared/bytes.js';
 
 // Where a relay (core/relay, shared with Perch) serves Roost's sign-in page: Perch's website is at its root.
 const RELAY_SITE_PATH = '/windows/connect';
@@ -30,6 +32,8 @@ const BYE_TEXT = {
 };
 const CAPTURE_ERRORS = ['no-screen-permission', 'capture-failed'];
 const MAX_GUESTS = 3;
+// A dropped viewer may come back by itself with its resume ticket for this long (see "resume tickets").
+export const RESUME_FOR_MS = 5 * 60 * 1000;
 // Finishing updates by itself (tick()): only once nobody has been connected, signing in, pairing or holding a guest
 // link for this long; a restart that didn't take isn't tried again for the same version for half an hour, an update
 // for six hours.
@@ -88,6 +92,7 @@ export class Controller {
     this.workerRelay = new WorkerRelay({ store, log: log.child('worker-relay'), now, allowLocal: !!config?.test,
       ...(config?.relayFetch ? { fetchImpl: config.relayFetch } : {}) });
     this.sessions = new Set();
+    this.resumes = new Map();      // resume tickets by id (see "resume tickets" below)
     this.active = null;
     this.guests = new Set();   // signed-in guests (view only), besides the one active viewer
     this.guestTimer = null;
@@ -453,6 +458,8 @@ export class Controller {
   refusal(hello) {
     const s = this.store;
     if (s.settings.paused) return { reason: 'paused' };
+    // A resume is judged by its ticket, once connected (takeResume): an unknown one is simply refused there.
+    if (hello.route === 'resume') return null;
     if (hello.route === 'guest') {
       if (!this.auth.guestInfo()) return { reason: 'link-expired' };
       return this.guests.size >= MAX_GUESTS ? { reason: 'busy', retryAfter: 30 } : null;
@@ -471,23 +478,55 @@ export class Controller {
     let n = 0;
     for (const s of this.sessions) {
       if (s.state === 'ready' || s.state === 'ended') continue;
-      const k = s.route === 'backup' ? 'name' : s.route === 'guest' ? 'guest' : 'host';
+      const k = s.kind ?? (s.route === 'backup' ? 'name' : s.route === 'guest' ? 'guest' : 'host');
       if (kind === undefined || kind === k) n++;
     }
     return n;
   }
 
-  createSession(hello) {
+  createSession(hello, kind) {
     const peer = new HostPeer({ iceServers: this.config.iceServers, iceLoopback: this.config.iceLoopback,
       dtlsKeys: this.store.dtlsKeys, log: this.log.child('rtc'), netem: this.config.netem });
     const session = new Session({
       sid: hello.sid, route: hello.route, label: hello.label, peer, auth: this.auth, store: this.store, hub: this,
       log: this.log.child(`session ${hello.sid.slice(0, 6)}`), now: this.now, authTimeoutMs: this.authTimeoutMs,
     });
+    session.kind = kind;
     this.sessions.add(session);
     this._changed();
     return session;
   }
+
+  // --- resume tickets ---
+  //
+  // A connection that drops (a Chromebook's Wi-Fi, a laptop lid, the relay's socket) used to mean signing in again from
+  // the start: the backup password typed again, every time. Now each viewer that signs in gets a ticket (32 random
+  // bytes, in its 'ready', kept only in that page's memory), and if its connection drops it comes back by itself with
+  // route 'resume', proving over the new connection that it holds the ticket (bindProof 'resume'); the Mac proves it
+  // too ('resume mac'), since the viewer has no password exchange or pin to tell it so otherwise. A ticket:
+  //   - is used once (a resumed session gets a new one);
+  //   - works only while its session is still on, or for RESUME_FOR_MS after it ended because the connection dropped;
+  //     any other end (leaving, Disconnect in the menu, another device taking over, idle, paused) forgets it;
+  //   - is forgotten when sign-in settings change (devices, sites, the backup password, codes, pausing) and when Perch
+  //     restarts (it is never written down).
+
+  _issueResume(session) {
+    for (const [id, t] of this.resumes) if (t.session === session) this.resumes.delete(id);
+    const id = toB64url(randomBytes(16)), key = randomBytes(32);
+    this.resumes.set(id, { key: new Uint8Array(key), route: session.route, deviceId: session.deviceId ?? null,
+      deviceLabel: session.deviceLabel ?? null, session, until: null });
+    return { id, key: toB64url(key) };
+  }
+
+  takeResume(id) {
+    const t = this.resumes.get(id);
+    if (!t) return null;
+    this.resumes.delete(id);
+    if (t.until !== null && this.now() > t.until) return null;
+    return t;
+  }
+
+  _forgetResumes() { this.resumes.clear(); }
 
   // --- the hub, for src/session.mjs ---
 
@@ -578,6 +617,7 @@ export class Controller {
       quality, audio: true, input: !!this.permissions.accessibility, locked: !!this.locked,
       ...(this.workerRelay.base ? { relay: this.workerRelay.base } : {}),
       levels: this.levels(),
+      resume: this._issueResume(session),
     };
   }
 
@@ -650,6 +690,11 @@ export class Controller {
 
   sessionEnded(session, reason, wasReady) {
     this.sessions.delete(session);
+    for (const [id, t] of this.resumes) {
+      if (t.session !== session) continue;
+      if (reason === 'disconnected' && wasReady) t.until = this.now() + RESUME_FOR_MS;
+      else this.resumes.delete(id);
+    }
     // Whoever was talking through the PC has gone: stop playing.
     if (session.micOn) { session.micOn = false; this.app.command('mic', { on: false }); }
     if (this.guests.delete(session)) {
@@ -716,6 +761,7 @@ export class Controller {
 
   async totpConfirm(code) {
     const r = await this.auth.totpConfirm(code);
+    this._forgetResumes();
     this._changed();
     return r;
   }
@@ -771,6 +817,7 @@ export class Controller {
     const d = this.store.findDevice(id);
     const ok = this.store.removeDevice(id);
     if (ok) {
+      this._forgetResumes();
       this.store.activity('device', `Removed ${d.label}`);
       this._endSessions(s => s.deviceId === id, 'removed');
     }
@@ -781,6 +828,7 @@ export class Controller {
   devicesRemoveAll() {
     const n = this.store.devices.length;
     this.store.removeAllDevices();
+    this._forgetResumes();
     if (n) this.store.activity('device', `Removed all ${n} devices`);
     this._endSessions(s => s.deviceId !== null, 'removed');
     this._changed();
@@ -815,6 +863,7 @@ export class Controller {
     const site = this.auth.siteFor(origin);
     if (!site || site.builtIn) throw new Error('That site can’t be removed.');
     this.store.removeSite(origin);
+    this._forgetResumes();
     const stillServed = new Set(this.auth.sites().map(x => x.rpId));
     const gone = this.store.devices.filter(d => !stillServed.has(this.auth.deviceRpId(d)));
     for (const d of gone) {
@@ -838,6 +887,7 @@ export class Controller {
 
   async backupRegisterFinish(registrationRecord) {
     this.auth.backupRegisterFinish(registrationRecord);
+    this._forgetResumes();
     await this._applyListening();
     this._changed();
     return { ok: true };
@@ -983,6 +1033,7 @@ export class Controller {
   async backupRemove() {
     if (this.store.config.backup.record) this.store.activity('settings', 'Backup password removed; backup sign-in is off');
     this.store.setBackupRecord(null);
+    this._forgetResumes();
     this._endSessions(s => s.route === 'backup', 'removed');
     await this._applyListening();
     this._changed();
@@ -1033,6 +1084,9 @@ export class Controller {
     if (patch.backupOn === true && !s.config.backup.record) throw new Error('Choose a backup password first.');
     const before = { ...s.settings };
     const after = s.updateSettings(patch);
+    if (['paused', 'backupOn', 'codeWithPasskey', 'codeWithBackup', 'codeWithPairing'].some(k => k in patch && after[k] !== before[k])) {
+      this._forgetResumes();
+    }
     if (after.paused !== before.paused) {
       s.activity('settings', after.paused ? 'Paused: nobody can connect' : 'Resumed');
       if (after.paused) this._endSessions(() => true, 'paused');
@@ -1086,6 +1140,8 @@ export class Controller {
   }
 
   disconnect() {
+    // Cut off on purpose: its resume ticket goes too (the connection didn't just drop).
+    for (const [id, t] of this.resumes) if (t.session === this.active) this.resumes.delete(id);
     this.active?.end('disconnected');
     this._changed();
   }

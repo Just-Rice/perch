@@ -225,6 +225,34 @@ final class CaptureSession: @unchecked Sendable {
         }
     }
 
+    /// Changes only the frame rate while capture keeps running: the same encoder (told what to expect) and no keyframe,
+    /// so going between 30 and 60 frames a second costs nothing on the link. A new encoder (resize) starts with a
+    /// keyframe, many times a normal frame's size: on a slow link, each change of frame rate was a burst of loss.
+    /// Throws if the encoder won't take it; the caller then resizes as before.
+    func setFps(_ fps: Int, kbps: Int, maxQP: Int?) async throws {
+        let st: OSStatus = videoQueue.sync {
+            let st = encoder.setFrameRate(fps)
+            guard st == noErr else { return st }
+            request.fps = fps
+            request.kbps = kbps
+            encoder.setBitRate(CaptureSizing.clampKbps(kbps) * 1000)
+            if request.maxQP != maxQP {
+                request.maxQP = maxQP
+                qpRelaxed = false
+                encoder.setMaxQP(maxQP)
+            }
+            if synthetic {
+                videoTimers.forEach { $0.cancel() }
+                videoTimers = []
+                startPattern()
+                startRepeats()
+            }
+            return noErr
+        }
+        guard st == noErr else { throw H264EncoderError.frameRateRefused(st) }
+        if !synthetic { try await capturer?.update(width: width, height: height, sourceRect: region, fps: fps) }
+    }
+
     /// Changes the picture size while capture keeps running: a new encoder, the stream told its new size, and a
     /// keyframe to start from. Much lighter than stopping and starting (no gap in the sound, no display lookup).
     func resize(width w: Int, height h: Int, kbps: Int, region r: CGRect? = nil, windowID wid: UInt32? = nil, fps: Int? = nil,
@@ -661,6 +689,18 @@ public final class CaptureController: @unchecked Sendable {
             cur.keyframe()
             emitStarted(cur)
             return
+        }
+        if let cur = lock.withLock({ current }), cur.display.id == display.id, cur.width == size.width, cur.height == size.height,
+           cur.region == region, cur.request.fps != request.fps, cur.request.audio == request.audio, cur.request.high == request.high {
+            // Same picture at a new frame rate: the same encoder, no keyframe.
+            do {
+                try await cur.setFps(request.fps, kbps: request.kbps, maxQP: request.maxQP)
+                log("capture now \(request.fps) fps, \(request.kbps) kbit/s\(Self.capNote(request))")
+                emitStarted(cur)
+                return
+            } catch {
+                log("could not change the frame rate on the running encoder (\(error)); making a new one")
+            }
         }
         if let cur = lock.withLock({ current }), cur.display.id == display.id,
            cur.request.audio == request.audio, cur.request.high == request.high {

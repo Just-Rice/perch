@@ -182,8 +182,10 @@ enum SelfTest {
         let warmMs = Date().timeIntervalSince(t0) * 1000
         check("h264 warm-up output is discarded", lock.withLock { frames.isEmpty })
         let src = SyntheticVideoSource(width: w, height: h)
+        var fpsStatus: OSStatus = -1
         for i in 0..<12 {
             guard let pb = src.makeFrame(index: i) else { check("synthetic frame", false); return }
+            if i == 9 { fpsStatus = enc.setFrameRate(60) }
             enc.encode(pb, ptsMicros: UInt64(100_000 + i * 33_333), forceKeyframe: i == 0 || i == 6)
             usleep(5000)
         }
@@ -203,6 +205,9 @@ enum SelfTest {
         check("h264 forced keyframe honoured", forced?.isKeyframe == true && forced.map { Array($0.nalTypes.prefix(2)) == [7, 8] } == true, "keyframes at \(keyIdx)")
         let deltas = out.filter { !$0.isKeyframe }
         check("h264 delta frames carry no SPS/PPS", !deltas.isEmpty && deltas.allSatisfy { !$0.nalTypes.contains(7) && !$0.nalTypes.contains(8) && $0.nalTypes.contains(1) })
+        let afterFps = out.filter { $0.ptsMicros >= UInt64(100_000 + 9 * 33_333) }
+        check("h264 frame rate changes on the running encoder, with no keyframe", fpsStatus == noErr && !afterFps.isEmpty
+              && afterFps.allSatisfy { !$0.isKeyframe }, "status \(fpsStatus), \(afterFps.count) frames after")
         check("h264 pts preserved and increasing", zip(out, out.dropFirst()).allSatisfy { $0.ptsMicros < $1.ptsMicros })
     }
 

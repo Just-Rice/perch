@@ -31,11 +31,13 @@ public enum H264EncoderError: Error, CustomStringConvertible {
     case createFailed(OSStatus)
     case noProfile
     case prepareFailed(OSStatus)
+    case frameRateRefused(OSStatus)
     public var description: String {
         switch self {
         case .createFailed(let s): return "VTCompressionSessionCreate failed (OSStatus \(s))"
         case .noProfile: return "the encoder accepted no H.264 profile Perch can use"
         case .prepareFailed(let s): return "VTCompressionSessionPrepareToEncodeFrames failed (OSStatus \(s))"
+        case .frameRateRefused(let s): return "the running encoder refused a new frame rate (OSStatus \(s))"
         }
     }
 }
@@ -139,6 +141,13 @@ public final class H264Encoder {
     public func setBitRate(_ bitsPerSecond: Int) -> OSStatus {
         guard let s = session else { return -1 }
         return VTSessionSetProperty(s, key: kVTCompressionPropertyKey_AverageBitRate, value: max(bitsPerSecond, 50_000) as CFNumber)
+    }
+
+    /// Tells the running session how many frames a second to expect (its rate control spreads the bitrate over them).
+    @discardableResult
+    public func setFrameRate(_ fps: Int) -> OSStatus {
+        guard let s = session else { return -1 }
+        return VTSessionSetProperty(s, key: kVTCompressionPropertyKey_ExpectedFrameRate, value: fps as CFNumber)
     }
 
     /// Changes the coarsest quantiser allowed on the running session (nil: no cap).

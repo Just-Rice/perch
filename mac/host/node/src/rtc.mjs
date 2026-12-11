@@ -7,7 +7,7 @@
 // answer texts are kept because the sign-in proofs are bound to them (site/js/shared/bind.js).
 import { RTCPeerConnection, RTCSctpTransport, Connection, createSelfSignedCertificate, SignatureAlgorithm, HashAlgorithm,
   NamedCurveAlgorithm, useH264, useOPUS, useNACK, usePLI, useREMB, useSdesMid, useAbsSendTime,
-  RTCRtpHeaderExtensionParameters } from 'werift';
+  RTCRtpHeaderExtensionParameters, wrapRtx } from 'werift';
 import { CONTROL_CHANNEL, INPUT_CHANNEL, POINTER_CHANNEL } from '../../../site/js/shared/proto.js';
 import { fingerprintBytes } from '../../../site/js/shared/bind.js';
 import { routeOf } from '../../../site/js/shared/route.js';
@@ -110,6 +110,56 @@ export function fixFeedbackRouting(router) {
   router.__perchFeedbackRouting = true;
 }
 
+// werift can resend a lost video packet only while it is among the last 128 sent: 150 KB, a fifth of a second at 6
+// Mbit/s. A keyframe is bigger than that by itself, so the browser's resend requests for its first packets (which
+// come a round trip later, and again a round trip after that) found nothing, and the browser had to give up on the
+// frame and ask for a whole new keyframe, freezing the picture while it came: on a 2 Mbit/s link with 1% loss, a
+// keyframe or two every few seconds. Perch keeps the last RESEND_HISTORY packets itself (about 5 MB, four seconds at 10
+// Mbit/s) and answers resend requests from those. A packet is resent at most once per RESEND_GAP_MS: the browser asks
+// again each round trip, and a request repeated before the resend could arrive must not double what goes out.
+export const RESEND_HISTORY = 4096; // a power of two that divides 65536, so sequence numbers wrap cleanly
+const RESEND_GAP_MS = 40;
+const RTPFB = 205;
+const NACK_FMT = 1;
+export function fixRetransmitHistory(sender, { now = () => performance.now() } = {}) {
+  if (!sender || typeof sender.handleRtcpPacket !== 'function' || !Array.isArray(sender.rtpCache)) throw new Error('werift changed: the RTP sender is missing');
+  if (sender.__perchResend) return;
+  const kept = new Array(RESEND_HISTORY);
+  const resentAt = new Float64Array(RESEND_HISTORY);
+  // werift writes every packet it sends into rtpCache[sequence % 128]: keep it here as well.
+  sender.rtpCache = new Proxy(sender.rtpCache, {
+    set(target, key, rtp) {
+      target[key] = rtp;
+      const seq = rtp?.header?.sequenceNumber;
+      if (Number.isInteger(seq)) { kept[seq % RESEND_HISTORY] = rtp; resentAt[seq % RESEND_HISTORY] = 0; }
+      return true;
+    },
+  });
+  const orig = sender.handleRtcpPacket.bind(sender);
+  sender.handleRtcpPacket = packet => {
+    if (packet?.type !== RTPFB || packet.feedback?.count !== NACK_FMT || !Array.isArray(packet.feedback.lost)) return orig(packet);
+    const t = now();
+    for (const seq of packet.feedback.lost) {
+      const i = seq % RESEND_HISTORY;
+      let rtp = kept[i];
+      if (!rtp || rtp.header.sequenceNumber !== seq || t - resentAt[i] < RESEND_GAP_MS) continue;
+      resentAt[i] = t;
+      if (sender.rtxPayloadType != null) {
+        rtp = wrapRtx(rtp, sender.rtxPayloadType, sender.rtxSequenceNumber, sender.rtxSsrc);
+        sender.rtxSequenceNumber = (sender.rtxSequenceNumber + 1) & 0xffff;
+      }
+      sender.retransmittedPacketsSent++;
+      sender.retransmittedBytesSent += rtp.payload.length;
+      sender.headerBytesSent += rtp.header.serializeSize;
+      sender.dtlsTransport?.sendRtp(rtp.payload, rtp.header)?.catch?.(() => {});
+    }
+    // werift's own handling for the rest (its counts and its event), with nothing left for it to resend.
+    packet.feedback.lost = [];
+    return orig(packet);
+  };
+  sender.__perchResend = { kept };
+}
+
 const DATA_CHANNEL_OPEN = 3;
 const WEBRTC_DCEP = 50;
 
@@ -203,6 +253,7 @@ export class HostPeer {
     fixSenderClock(this.videoTransceiver.sender);
     fixSenderClock(this.audioTransceiver.sender);
     fixFeedbackRouting(this.pc.router);
+    fixRetransmitHistory(this.videoTransceiver.sender);
     /** Called with each RTP packet of the viewer's microphone (set by the session). */
     this.onMicRtp = null;
     this.audioTransceiver.onTrack.subscribe(track => {

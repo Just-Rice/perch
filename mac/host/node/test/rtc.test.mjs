@@ -2,8 +2,8 @@
 // only, no STUN). A changed DTLS fingerprint must stop the connection.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { RTCSctpTransport, RtcpPayloadSpecificFeedback, PictureLossIndication, ReceiverEstimatedMaxBitrate } from 'werift';
-import { HostPeer, peerConfig, applyWeriftPatches, fixFeedbackRouting, VIDEO_FMTP, VIDEO_FMTP_HIGH, VIDEO_FMTP_HIGH_PLAIN, profileOf } from '../src/rtc.mjs';
+import { RTCSctpTransport, RtcpPayloadSpecificFeedback, PictureLossIndication, ReceiverEstimatedMaxBitrate, RtcpTransportLayerFeedback, GenericNack } from 'werift';
+import { HostPeer, peerConfig, applyWeriftPatches, fixFeedbackRouting, fixRetransmitHistory, RESEND_HISTORY, VIDEO_FMTP, VIDEO_FMTP_HIGH, VIDEO_FMTP_HIGH_PLAIN, profileOf } from '../src/rtc.mjs';
 import { connect, waitConnected } from './rtc-helpers.mjs';
 import { ICE_SERVERS } from '../../../site/js/shared/proto.js';
 
@@ -126,6 +126,37 @@ test('a picture-loss request reaches the video sender it names, even when the br
     fixFeedbackRouting(router);
     router.routeRtcp(new RtcpPayloadSpecificFeedback({ feedback: new PictureLossIndication({ senderSsrc: chromeSsrc, mediaSsrc: video.ssrc }) }));
     assert.equal(plis, 2);
+  } finally {
+    peer.close();
+  }
+});
+
+test('a lost video packet can be resent long after werift\'s own 128-packet history has moved on, once per request burst', () => {
+  const peer = new HostPeer({ iceServers: [], iceLoopback: true });
+  try {
+    const video = peer.videoSender;
+    const resent = [];
+    video.dtlsTransport = { sendRtp: (payload, header) => { resent.push(header.sequenceNumber); return Promise.resolve(); } };
+    // What werift does for every packet it sends: rtpCache[sequence % 128] = the packet. 2000 of them, wrapping
+    // past 65535.
+    const first = 64000;
+    for (let i = 0; i < 2000; i++) {
+      const seq = (first + i) & 0xffff;
+      video.rtpCache[seq % 128] = { header: { sequenceNumber: seq, serializeSize: 12 }, payload: Buffer.alloc(1000) };
+    }
+    const nack = lost => video.handleRtcpPacket(new RtcpTransportLayerFeedback({
+      feedback: new GenericNack({ senderSsrc: 1, mediaSourceSsrc: video.ssrc, lost }) }));
+    const old = (first + 100) & 0xffff, recent = (first + 1990) & 0xffff;
+    nack([old, recent]);
+    assert.deepEqual(resent, [old, recent], 'resent from Perch\'s own history');
+    nack([old]);
+    assert.deepEqual(resent, [old, recent], 'a repeat before the resend could arrive is not resent again');
+    // One no longer kept (more than RESEND_HISTORY back) is skipped, as werift would.
+    nack([(first + 2000 - RESEND_HISTORY - 5) & 0xffff]);
+    assert.equal(resent.length, 2);
+    assert.equal(video.nackCount, 3, 'werift still counts the requests');
+    fixRetransmitHistory(video); // applying it twice changes nothing
+    assert.equal(video.rtpCache.length, 128);
   } finally {
     peer.close();
   }

@@ -6,6 +6,7 @@
 import { PointerInput } from './pointer.js';
 import { KeyboardInput } from './keyboard.js';
 import { Banners } from './banners.js';
+import { searchActions, matches } from './actions.js';
 import { readStats, summarize, linkQuality, QUALITY_WORDS, statsLines, selectedRoute, seenReport } from './stats.js';
 import { IDENTITY, isZoomed, viewTransform, clampView, SHAPES, CENTER, shownScale } from './coords.js';
 import { LINK_HINT_MS, linkHint, rememberView } from './lastview.js';
@@ -933,7 +934,7 @@ export class Viewer {
     on('tbQuality', 'change', e => this._setQuality(e.target.value));
 
     // A guest only watches: nothing here that would change the Mac or what it sends.
-    for (const id of ['tbKeys', 'tbMore']) $(id).hidden = this.guest;
+    for (const id of ['tbKeys', 'tbMore', 'tbSearch']) $(id).hidden = this.guest;
     $('tbQuality').closest('label').hidden = this.guest;
 
     // Which display: a button for each (shaped like it), a map of how they're arranged, and the edge flip.
@@ -951,8 +952,8 @@ export class Viewer {
     this._placePickers = () => {
       const pickers = [$('tbQuality').closest('label'), $('tbDisplayWrap')];
       const menu = (narrow.matches || this.root.classList.contains('tb-vertical')) && !this.guest;
-      // In the menu they go under "This bar"'s settings, before "Sound" and "The Mac".
-      if (menu && pickers[0].parentElement !== $('moreMenu')) $('levelsWrap').before(...pickers);
+      // In Settings they go first, under Picture.
+      if (menu && pickers[0].parentElement !== $('moreMenu')) $('headPicture').after(...pickers);
       else if (!menu && pickers[0].parentElement !== $('toolbar')) $('tbKeyboard').before(...pickers);
     };
     this._placePickers();
@@ -1041,6 +1042,7 @@ export class Viewer {
     });
 
     on('tbMore', 'click', () => this._toggleMenu());
+    this._wirePanel();
     // "Ctrl acts as ⌘" (in Remap keys, with the rest of what this keyboard's keys are on the Mac).
     $('swapWrap').hidden = $('swapHelp').hidden = this.apple;
     $('optSwap').checked = !!this.prefs.get('swapCtrlCmd');
@@ -1402,27 +1404,130 @@ export class Viewer {
     if (this.status.link === 'slow') this._applyStatus({ link: 'slow' });
   }
 
-  _toggleMenu(open) {
+  // Settings (the panel): search: true puts the cursor in its search box, which a phone only does when asked (its
+  // keyboard would cover half the screen otherwise).
+  _toggleMenu(open, { search = false } = {}) {
     const menu = this.$('moreMenu');
     const show = open ?? menu.hidden;
     menu.hidden = !show;
     this.$('tbMore').setAttribute('aria-expanded', String(show));
+    this.$('tbSearch').setAttribute('aria-expanded', String(show));
     if (show) {
       this._sectionHeads(menu);
+      this._panelNav();
       this._toggleDisplayMap(false);
       this._showToolbar();
       if (!this.$('windowWrap').hidden) this.session.send({ t: 'windows' });
+      if (search || !this.touchFirst) this.$('panelSearch').focus({ preventScroll: true });
+    } else if (this.$('panelSearch').value) {
+      this.$('panelSearch').value = '';
+      this._panelSearch('');
     }
   }
 
-  // A heading in More whose settings are all hidden here (a guest, a phone, an older Mac) is hidden too.
+  // A heading in Settings whose settings are all hidden here (a guest, a phone, an older Mac), or don't match what's
+  // searched for, is hidden too.
   _sectionHeads(menu) {
     let head = null, any = false;
     const done = () => { if (head) head.hidden = !any; };
     for (const el of menu.children) {
-      if (el.classList.contains('menu-head')) { done(); head = el; any = false; } else if (!el.hidden && !el.classList.contains('fine')) any = true;
+      if (el.classList.contains('menu-head')) { done(); head = el; any = false; } else if (!el.hidden && !el.classList.contains('no-match') && !el.classList.contains('fine')) any = true;
     }
     done();
+  }
+
+  // --- the search at the top of Settings: actions (viewer/actions.js) and the settings themselves ---
+
+  _wirePanel() {
+    const $ = this.$, on = (id, type, fn) => this._on($(id), type, fn);
+    on('tbSearch', 'click', () => this._toggleMenu($('moreMenu').hidden || document.activeElement !== $('panelSearch') ? true : false, { search: true }));
+    on('panelClose', 'click', () => { this._toggleMenu(false); this.surface.focus({ preventScroll: true }); });
+    on('panelSearch', 'input', e => this._panelSearch(e.target.value));
+    on('panelSearch', 'keydown', e => {
+      if (e.key === 'Enter') {
+        e.preventDefault();
+        $('panelResults').querySelector('button')?.click();
+      } else if (e.key === 'ArrowDown') {
+        const first = $('panelResults').querySelector('button');
+        if (first) { e.preventDefault(); first.focus(); }
+      } else if (e.key === 'Escape' && e.target.value) {
+        // The first Esc empties the box; the next closes Settings.
+        e.preventDefault();
+        e.stopPropagation();
+        e.target.value = '';
+        this._panelSearch('');
+      }
+    });
+    this._on($('panelResults'), 'keydown', e => {
+      if (e.key !== 'ArrowDown' && e.key !== 'ArrowUp') return;
+      e.preventDefault();
+      const all = [...$('panelResults').querySelectorAll('button')], i = all.indexOf(document.activeElement);
+      (e.key === 'ArrowDown' ? all[i + 1] : all[i - 1] ?? $('panelSearch'))?.focus();
+    });
+  }
+
+  // The settings' rows: everything after the section buttons that isn't a heading.
+  _panelRows() {
+    const rows = [];
+    let after = false;
+    for (const el of this.$('moreMenu').children) {
+      if (el.id === 'panelNav') after = true;
+      else if (after && !el.classList.contains('menu-head')) rows.push(el);
+    }
+    return rows;
+  }
+
+  _panelSearch(q) {
+    const $ = this.$;
+    const typed = !!q.trim();
+    const found = searchActions(q, { available: a => this._actionAvailable(a) });
+    $('panelResults').replaceChildren(...found.map(a => {
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.className = 'panel-act';
+      b.textContent = a.label;
+      b.addEventListener('click', () => this._runAction(a));
+      return b;
+    }));
+    $('panelResults').hidden = !found.length;
+    // A setting's help line shows with its setting.
+    let shown = 0, lastHit = true;
+    for (const el of this._panelRows()) {
+      const hit = !typed || (el.classList.contains('fine') ? lastHit : matches(q, `${el.textContent} ${el.dataset.words ?? ''}`));
+      if (!el.classList.contains('fine')) lastHit = hit;
+      el.classList.toggle('no-match', !hit);
+      if (hit && !el.hidden && !el.classList.contains('fine')) shown++;
+    }
+    $('panelNav').hidden = typed;
+    $('panelNone').hidden = !typed || found.length > 0 || shown > 0;
+    this._sectionHeads($('moreMenu'));
+  }
+
+  // The section buttons at the top of Settings: one for each heading shown here.
+  _panelNav() {
+    const heads = [...this.$('moreMenu').querySelectorAll('.menu-head')].filter(h => !h.hidden && !h.closest('[hidden]:not(#moreMenu)'));
+    this.$('panelNav').replaceChildren(...heads.map(h => {
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.className = 'panel-chip';
+      b.textContent = h.textContent;
+      b.addEventListener('click', () => h.scrollIntoView({ block: 'start', behavior: 'smooth' }));
+      return b;
+    }));
+  }
+
+  // An action can be used when the control it presses is shown here (not for a guest, not on this device, …).
+  _actionAvailable(a) {
+    if (a.quality) return !this.guest;
+    const el = this.$(a.target);
+    return !!el && !el.hidden && !el.disabled && !el.closest('[hidden]:not(#moreMenu)');
+  }
+
+  _runAction(a) {
+    this._toggleMenu(false);
+    this.surface.focus({ preventScroll: true });
+    if (a.quality) this._setQuality(a.quality);
+    else this.$(a.target).click();
   }
 
   async _keepAwake() {
@@ -2037,6 +2142,12 @@ export class Viewer {
         return;
       }
       this.lastEsc = e.timeStamp;
+    }
+    if (e.ctrlKey && e.altKey && e.shiftKey && e.code === 'KeyS' && !this.guest) {
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      this._toggleMenu(true, { search: true });
+      return;
     }
     if (!(e.ctrlKey && e.altKey && e.shiftKey && e.code === 'KeyT')) return;
     e.preventDefault();

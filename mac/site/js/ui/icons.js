@@ -13,6 +13,8 @@ const PATHS = {
   'fullscreen-exit': 'M8 3v3a2 2 0 0 1-2 2H3M21 8h-3a2 2 0 0 1-2-2V3M3 16h3a2 2 0 0 1 2 2v3M16 21v-3a2 2 0 0 1 2-2h3',
   stats: 'M5 20v-6M12 20V4M19 20v-10',
   more: 'M5 12h.01M12 12h.01M19 12h.01',
+  search: 'M11 4a7 7 0 1 1 0 14 7 7 0 0 1 0-14zM21 21l-5-5',
+  settings: 'M4 7h10M18 7h2M4 17h4M12 17h8M16 5v4M10 15v4',
   close: 'M18 6 6 18M6 6l12 12',
   power: 'M12 3v9M18.4 6.6a9 9 0 1 1-12.8 0',
   display: 'M3 4h18v12H3zM8 20h8M12 16v4',

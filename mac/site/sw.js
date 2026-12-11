@@ -14,7 +14,7 @@
 // 10-minute cache has run out, which for a page opened now and then it nearly always has (December 2026).
 const PAGES = {
   'connect.html': {
-    'version': '235c7dae281fff0e',
+    'version': '6a595b1d0cdba293',
     'files': {
       'img/icon.svg': '03f7fe5be9e9f1ae',
       'app.webmanifest': 'f8b17fcbc6716eab',
@@ -36,7 +36,7 @@ const PAGES = {
       'js/ui/passkey.js': '542a1e96312b18e7',
       'js/ui/quick.js': '7c0c3918fa07a9b5',
       'js/ui/messages.js': '0657b218279ac9e9',
-      'js/ui/icons.js': 'a9af5ab0c3f346dd',
+      'js/ui/icons.js': '95640769bcd4703d',
       'js/blank.js': '5e5a8efe7b050cea',
       'js/shared/bytes.js': 'f0ce629981fbdbde',
       'js/shared/rendezvous.js': 'bc3ce8836000653b',
@@ -55,13 +55,14 @@ const PAGES = {
       'js/shared/crypto.js': 'bdd38da62623e647',
       'js/shared/product.js': '31d36a0ec00a5e2d',
       'css/perch.css': '49922b95b60a6021',
-      'css/connect.css': '20a7f109d1bd3b31',
+      'css/connect.css': '01ebcb8e33d6fb2d',
       'css/platform.css': 'a81024046cd583f3',
       'js/platform.js': '0c5a35b6260841e4',
-      'js/viewer/viewer.js': '644215e3339a51dd',
+      'js/viewer/viewer.js': '74657845dc242ff0',
       'js/viewer/pointer.js': 'e1cb81d485e943f2',
       'js/viewer/keyboard.js': '61fe5d8b72403dd5',
       'js/viewer/banners.js': '42f614e439e7d757',
+      'js/viewer/actions.js': '3212722e6df5d62a',
       'js/viewer/stats.js': 'ae2d9e5935621ccf',
       'js/viewer/coords.js': '4c2aadbad932c463',
       'js/viewer/away.js': '597703f28a3601c6',

@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta name="perch-build" content="235c7dae281fff0e">
+<meta name="perch-build" content="6a595b1d0cdba293">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
 <!-- connect-src: the public message services (shared/proto.js BROKERS), Worker relays (wss://*.workers.dev, see
      shared/wsrelay.js) and, for tests run on this computer, loopback
@@ -263,7 +263,8 @@
     <button type="button" id="tbCapture" class="tb-btn" data-icon="pointer" title="Capture the mouse (Esc lets go)" aria-label="Capture the mouse" aria-pressed="false" hidden></button>
     <button type="button" id="tbStats" class="tb-btn" data-icon="stats" title="Connection details" aria-label="Connection details" aria-pressed="false"></button>
     <button type="button" id="tbHide" class="tb-btn" data-icon="hideBar" title="Hide this bar (it comes back at the edge, or with the small tab)" aria-label="Hide this bar"></button>
-    <button type="button" id="tbMore" class="tb-btn" data-icon="more" title="More" aria-label="More options" aria-expanded="false" aria-controls="moreMenu"></button>
+    <button type="button" id="tbSearch" class="tb-btn" data-icon="search" title="Search: what do you want to do? (Ctrl Alt Shift S)" aria-label="Search actions and settings" aria-expanded="false" aria-controls="moreMenu"></button>
+    <button type="button" id="tbMore" class="tb-btn" data-icon="settings" title="Settings" aria-label="Settings" aria-expanded="false" aria-controls="moreMenu"></button>
     <button type="button" id="tbBye" class="tb-btn tb-bye" data-icon="power" title="Disconnect" aria-label="Disconnect"></button>
   </div>
 
@@ -277,31 +278,18 @@
   <!-- The edge flip: which display is beyond the edge the pointer is waiting at -->
   <div id="edgeHint" class="edge-hint" aria-hidden="true" hidden><span id="edgeHintText"></span><i class="edge-fill"></i></div>
 
-  <div id="moreMenu" class="menu" role="group" aria-label="More options" hidden>
-    <p class="menu-head">This bar</p>
-    <label class="tb-select" id="edgeWrap">
-      <span>Bar</span>
-      <select id="optEdge" title="Which edge the toolbar sits on">
-        <option value="top">At the top</option>
-        <option value="bottom">At the bottom</option>
-        <option value="left">On the left</option>
-        <option value="right">On the right</option>
-      </select>
-    </label>
-    <label class="check"><input type="checkbox" id="optAutoHide"> Hide the bar when I'm not using it</label>
-    <label class="check" id="blackWrap" hidden><input type="checkbox" id="optBlack" aria-describedby="blackHelp"> <span><span id="blackText">Turn off the Mac's own screen and sound</span>
-      <span class="fine" id="blackHelp">You still see and hear it here. Esc three times at the Mac undoes it.</span></span></label>
-    <!-- Sound levels, set on the Mac (viewer.js): what is sent here, and the Mac's own speakers -->
-    <div class="levels" id="levelsWrap" role="group" aria-labelledby="soundHead" hidden>
-      <p class="menu-head" id="soundHead">Sound</p>
-      <label class="level" for="optStream"><span>Sent to this device</span>
-        <input type="range" id="optStream" min="0" max="150" step="5"><output id="optStreamOut" for="optStream"></output></label>
-      <label class="level" id="speakersWrap" for="optSpeakers"><span>On the Mac's speakers</span>
-        <input type="range" id="optSpeakers" min="0" max="100" step="5"><output id="optSpeakersOut" for="optSpeakers"></output></label>
-      <p class="fine" id="speakersHelp">Only while you're connected. Silent keeps the Mac quiet; you still hear it here.</p>
-      <p class="fine" id="speakersNote" hidden>Keeping the Mac's speakers quiet needs macOS 14.2 or later on the Mac.</p>
-    </div>
-    <p class="menu-head">Picture</p>
+  <!-- Settings, with a search at the top that finds actions as well (viewer.js, viewer/actions.js): a side panel on
+       a computer, a sheet from the bottom on a phone. -->
+  <div id="moreMenu" class="menu set-panel" role="dialog" aria-modal="false" aria-labelledby="panelTitle" hidden>
+    <div class="panel-head"><h2 id="panelTitle">Settings</h2>
+      <button type="button" id="panelClose" class="tb-btn" data-icon="close" aria-label="Close settings"></button></div>
+    <label class="panel-search"><span class="panel-search-icon" data-icon="search" aria-hidden="true"></span>
+      <input type="search" id="panelSearch" placeholder="What do you want to do?" aria-label="Search actions and settings"
+        autocomplete="off" autocapitalize="off" spellcheck="false" enterkeyhint="go"></label>
+    <div id="panelResults" class="panel-results" role="group" aria-label="Actions" hidden></div>
+    <p id="panelNone" class="fine" role="status" hidden>Nothing called that. Try “keyboard”, “sound” or “display”.</p>
+    <nav id="panelNav" class="panel-nav" aria-label="Settings sections"></nav>
+    <p class="menu-head" id="headPicture">Picture</p>
     <label class="tb-select" id="windowWrap" hidden>
       <span>Show</span>
       <select id="optWindow" title="Show the whole screen or one window"><option value="">The whole screen</option></select>
@@ -319,6 +307,16 @@
     <button type="button" id="optZoom" class="btn small" data-icon="zoom">Zoom back out</button>
     <button type="button" id="optKeyframe" class="btn small" data-icon="refresh">Refresh the picture</button>
 
+    <!-- Sound levels, set on the Mac (viewer.js): what is sent here, and the Mac's own speakers -->
+    <div class="levels" id="levelsWrap" role="group" aria-labelledby="soundHead" hidden>
+      <p class="menu-head" id="soundHead">Sound</p>
+      <label class="level" for="optStream"><span>Sent to this device</span>
+        <input type="range" id="optStream" min="0" max="150" step="5"><output id="optStreamOut" for="optStream"></output></label>
+      <label class="level" id="speakersWrap" for="optSpeakers"><span>On the Mac's speakers</span>
+        <input type="range" id="optSpeakers" min="0" max="100" step="5"><output id="optSpeakersOut" for="optSpeakers"></output></label>
+      <p class="fine" id="speakersHelp">Only while you're connected. Silent keeps the Mac quiet; you still hear it here.</p>
+      <p class="fine" id="speakersNote" hidden>Keeping the Mac's speakers quiet needs macOS 14.2 or later on the Mac.</p>
+    </div>
     <p class="menu-head">Mouse and touch</p>
     <label class="check" id="touchpadWrap" hidden><input type="checkbox" id="optTouchpad"> Touchpad mode</label>
     <p class="fine" id="touchpadHelp" hidden>Your finger moves the Mac's pointer like a laptop's touchpad; tap to click
@@ -351,12 +349,26 @@
     <button type="button" id="optEditKeys" class="btn small" data-icon="keyboard">Choose the keys bar's keys</button>
 
     <p class="menu-head">The Mac</p>
+    <label class="check" id="blackWrap" hidden><input type="checkbox" id="optBlack" aria-describedby="blackHelp"> <span><span id="blackText">Turn off the Mac's own screen and sound</span>
+      <span class="fine" id="blackHelp">You still see and hear it here. Esc three times at the Mac undoes it.</span></span></label>
     <button type="button" id="optForceQuit" class="btn small" data-icon="warn" hidden>Force Quit an app…</button>
     <label class="check" id="clipSyncWrap" hidden><input type="checkbox" id="optClipSync"> Share the clipboard with the Mac</label>
     <p class="fine" id="clipModeHelp" hidden></p>
     <button type="button" id="optPaste" class="btn small" data-icon="paste" hidden>Paste this device's clipboard on the Mac</button>
     <button type="button" id="optCopy" class="btn small" data-icon="copy" hidden>Copy the Mac's clipboard to this device</button>
     <button type="button" id="optMic" class="btn small" data-icon="mic" aria-pressed="false" hidden>Talk through your Mac</button>
+    <p class="menu-head">Toolbar</p>
+    <label class="tb-select" id="edgeWrap">
+      <span>Bar</span>
+      <select id="optEdge" title="Which edge the toolbar sits on">
+        <option value="top">At the top</option>
+        <option value="bottom">At the bottom</option>
+        <option value="left">On the left</option>
+        <option value="right">On the right</option>
+      </select>
+    </label>
+    <label class="check"><input type="checkbox" id="optAutoHide"> Hide the bar when I'm not using it</label>
+    <p class="menu-head">Connection</p>
     <label class="check" id="autoReconnectWrap"><input type="checkbox" id="optAutoReconnect"> Reconnect by itself if the connection drops</label>
   </div>
 

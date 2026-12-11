@@ -777,7 +777,7 @@ test('the bar: hide it with one click, move it to the side from the menu; Force 
   const page = await openPage(stack, demoUrl({ log: '0' }));
   await ready(page);
   await page.eval(`window.__perch.viewer._showToolbar()`);
-  assert.equal(await page.eval(`document.querySelector('#moreMenu .menu-head').textContent`), 'This bar', 'the bar\u2019s settings come first');
+  assert.ok((await page.eval(`[...document.querySelectorAll('#moreMenu .menu-head')].map(h => h.textContent)`)).includes('Toolbar'), 'Settings has the bar\u2019s own section');
   // Hide: gone at once, and from then on it tucks itself away; a note says how to get it back (once).
   await page.click('#tbHide');
   await page.waitFor(`!document.getElementById('viewer').classList.contains('tb-on')`, { what: 'the bar hidden' });
@@ -1339,4 +1339,52 @@ test('no update offered: no note', async () => {
   await ready(page);
   await sleep(300);
   assert.equal(await page.eval(`!!document.querySelector('#banners [data-id="update"]')`), false);
+});
+
+test('Settings: its search finds an action and does it, finds settings too, and Esc empties it then closes', async () => {
+  const page = await openPage(stack, demoUrl({ log: '0' }));
+  await ready(page);
+  const n = (await messages(page)).length;
+  await page.eval(`window.__perch.viewer._showToolbar()`);
+  await page.click('#tbSearch');
+  assert.equal(await page.eval(`document.getElementById('moreMenu').hidden`), false);
+  assert.equal(await page.eval(`document.activeElement.id`), 'panelSearch', 'the cursor is in the search box');
+  await page.type('sharp');
+  await page.waitFor(`document.querySelector('#panelResults .panel-act')?.textContent === 'Picture: Sharp'`, { what: 'the action found' });
+  await page.shot('viewer-demo-search-desktop');
+  await page.key('Enter', 'Enter', { text: '\r' });
+  await page.waitFor(`document.getElementById('moreMenu').hidden`, { what: 'Settings closed' });
+  assert.equal((await messages(page, n)).filter(m => m.t === 'quality').at(-1)?.preset, 'sharp', 'the Mac is asked for Sharp');
+  assert.equal(await page.eval(`document.getElementById('tbQuality').value`), 'sharp');
+  // A setting: only its row and its heading are left; the section buttons give way.
+  await page.key('S', 'KeyS', { modifiers: 11 });
+  await page.waitFor(`document.activeElement.id === 'panelSearch'`, { what: 'Ctrl Alt Shift S opens the search' });
+  await page.type('scroll speed');
+  await page.waitFor(`!document.getElementById('scrollSpeedWrap').classList.contains('no-match')`);
+  assert.equal(await page.eval(`document.getElementById('optAutoHide').closest('label').classList.contains('no-match')`), true);
+  assert.equal(await page.eval(`document.getElementById('panelNav').hidden`), true);
+  await page.key('Escape', 'Escape');
+  assert.equal(await page.eval(`document.getElementById('panelSearch').value`), '', 'the first Esc empties the box');
+  assert.equal(await page.eval(`document.getElementById('moreMenu').hidden`), false);
+  assert.equal(await page.eval(`document.getElementById('optAutoHide').closest('label').classList.contains('no-match')`), false);
+  await page.key('Escape', 'Escape');
+  await page.waitFor(`document.getElementById('moreMenu').hidden`, { what: 'the second Esc closes Settings' });
+  await page.type('zzzz');
+  assert.deepEqual(page.problems(), []);
+  await page.close();
+});
+
+test('Settings on a phone: a sheet from the bottom, without the keyboard popping up', async () => {
+  const page = await openPage(stack, demoUrl({ log: '0' }), { view: PHONE, ua: UA.iphone, name: 'settings-phone' });
+  await ready(page);
+  await page.eval(`window.__perch.viewer._showToolbar()`);
+  // (Opened directly: where the bar sits depends on what earlier tests chose.)
+  await page.eval(`window.__perch.viewer._toggleMenu(true)`);
+  assert.notEqual(await page.eval(`document.activeElement.id`), 'panelSearch', 'Settings alone doesn’t open the phone keyboard');
+  const box = await page.eval(`(() => { const r = document.getElementById('moreMenu').getBoundingClientRect(); return { left: r.left, right: r.right, bottom: r.bottom, w: innerWidth, h: innerHeight }; })()`);
+  assert.ok(box.left <= 1 && Math.abs(box.right - box.w) <= 1 && Math.abs(box.bottom - box.h) <= 1, `a sheet across the bottom: ${JSON.stringify(box)}`);
+  assert.ok((await page.eval(`document.querySelectorAll('#panelNav .panel-chip').length`)) >= 4, 'buttons for its sections');
+  await page.shot('viewer-demo-settings-phone');
+  assert.deepEqual(page.problems(), []);
+  await page.close();
 });

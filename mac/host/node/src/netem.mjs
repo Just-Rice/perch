@@ -13,9 +13,12 @@
 //   stall=0      every so often (about every `stallEvery` ms) the link stops for up to this many ms, then delivers
 //                everything at once: what a phone's Wi-Fi does when it naps between beacons.
 //   stallEvery=400
+//   low=0        with `period`, a link whose speed swings: `rate` for the first half of every `period` seconds, then
+//   period=0     `low` kbit/s for the second half (a train's Wi-Fi, a shared link someone else starts using), to see how
+//                quickly the picture follows the link down and back up.
 export function parseNetem(spec) {
   if (!spec) return null;
-  const o = { rate: 0, queue: 250, delay: 0, jitter: 0, loss: 0, stall: 0, stallEvery: 400 };
+  const o = { rate: 0, queue: 250, delay: 0, jitter: 0, loss: 0, stall: 0, stallEvery: 400, low: 0, period: 0 };
   for (const part of String(spec).split(',')) {
     const [k, v] = part.split('=').map(s => s.trim());
     if (!k) continue;
@@ -31,15 +34,18 @@ export function netemSend(send, o, { random = Math.random, now = () => performan
   let lastArrival = 0;   // arrivals keep their order
   let stallUntil = 0, nextStall = now() + o.stallEvery * random();
   const stats = { sent: 0, dropped: 0, lost: 0 };
+  const born = now(), period = o.period * 1000;
+  const rateAt = t => (period && o.low > 0 && (t - born) % period >= period / 2 ? o.low : o.rate);
   const wrapped = data => {
     const t = now();
     stats.sent++;
     if (o.loss && random() < o.loss) { stats.lost++; return Promise.resolve(); }
     let leave = t;
-    if (o.rate > 0) {
+    const rate = rateAt(t);
+    if (rate > 0) {
       const start = Math.max(free, t);
       if (start - t > o.queue) { stats.dropped++; return Promise.resolve(); }
-      free = start + data.length * 8 / o.rate; // kbit/s = bits per ms
+      free = start + data.length * 8 / rate; // kbit/s = bits per ms
       leave = free;
     }
     if (o.stall && t >= nextStall) {

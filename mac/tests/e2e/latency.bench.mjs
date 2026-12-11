@@ -113,7 +113,7 @@ async function freshCode() {
 // bits) when the app made the picture, as 32 blocks across (bit 0 on the left).
 const PROBE = `(() => {
   const v = document.getElementById('video');
-  const st = window.__bench = { samples: [], cb: [], recv: [], toPresent: [], toDisplay: [], frames: 0, missed: 0, last: null, sizes: {} };
+  const st = window.__bench = { samples: [], cb: [], recv: [], toPresent: [], toDisplay: [], frames: 0, fresh: 0, stamp: null, missed: 0, last: null, sizes: {} };
   let canvas, ctx;
   const step = (now, meta) => {
     const w = meta.width, h = meta.height;
@@ -126,6 +126,12 @@ const PROBE = `(() => {
     const block = Math.max(Math.floor(w / 32), 1);
     let stamp = 0;
     for (let bit = 0; bit < 32; bit++) if (row[(bit * block + (block >> 1)) * 4] > 128) stamp += 2 ** bit;
+    // A still picture sent again (to sharpen it, or as a keyframe) carries its old stamp: it is not a new picture, and
+    // its age says nothing about delay.
+    const repeat = stamp === st.stamp;
+    st.stamp = stamp;
+    if (!repeat) st.fresh++;
+    if (repeat) { st.frames++; v.requestVideoFrameCallback(step); return; }
     const shown = (performance.timeOrigin + meta.expectedDisplayTime) % 2 ** 32;
     const ms = (shown - stamp + 2 ** 32) % 2 ** 32;
     if (ms < 5000) st.samples.push(ms);
@@ -170,6 +176,21 @@ const STATS = `(async () => {
   return out;
 })()`;
 
+// With PERCH_SYNTHETIC_STILL: frame rate while the picture moves (seconds with new pictures in them, not the first
+// one of a stretch), and the picture while it is still (seconds with none, from the second one of a stretch on, once
+// sharpening has had its go): its height and the quantiser of what was decoded (lower is finer detail).
+function stillAndMoving(sec) {
+  const moving = [], still = [];
+  sec.forEach((x, i) => {
+    const before = sec[i - 1], twoBefore = sec[i - 2];
+    if (x.fresh >= 3 && before?.fresh >= 3) moving.push(x);
+    if (x.fresh === 0 && before?.fresh === 0 && twoBefore && twoBefore.fresh === 0) still.push(x);
+  });
+  const mean = (a, f) => { const v = a.map(f).filter(Number.isFinite); return v.length ? v.reduce((p, q) => p + q, 0) / v.length : NaN; };
+  return { movingFps: mean(moving, x => x.fresh), movingFreezeS: moving.reduce((a, x) => a + x.freezeS, 0),
+    stillQp: mean(still, x => x.qp), stillH: mean(still, x => x.h), movingN: moving.length, stillN: still.length };
+}
+
 const pct = (a, p) => a.length ? a[Math.min(a.length - 1, Math.floor(a.length * p))] : NaN;
 
 // CPU seconds used so far by Perch's app and everything it started (the host), each separately: {app, host}.
@@ -210,15 +231,18 @@ async function measure(page, preset) {
   await page.eval(`window.__arr && (window.__arr.length = 0)`);
   const s0 = await page.eval(STATS);
   const t0 = Date.now();
-  const series = [];
+  const series = [], seconds = [];
   let prev = s0;
   for (let i = 0; i < SECONDS; i++) {
     // PERCH_BENCH_KEYFRAMES=1: a fresh keyframe every second (what a lost packet or a new viewer costs), so the worst
     // delay shows how long the biggest frames take to get through.
     if (process.env.PERCH_BENCH_KEYFRAMES) await page.eval(`window.__perch.conn.send({ t: 'keyframe' })`);
     await sleep(1000);
-    const now = await page.eval(STATS + `.then(o => Object.assign(o, { h: document.getElementById('video').videoHeight }))`);
-    series.push(`${Math.round((now.bytes - prev.bytes) * 8 / 1000)}@${now.h}/${now.fdec - prev.fdec}f`);
+    const now = await page.eval(STATS + `.then(o => Object.assign(o, { h: document.getElementById('video').videoHeight, fresh: window.__bench?.fresh ?? 0 }))`);
+    const fdec = now.fdec - prev.fdec;
+    seconds.push({ kbps: Math.round((now.bytes - prev.bytes) * 8 / 1000), h: now.h, fdec, fresh: now.fresh - (prev.fresh ?? 0),
+      qp: fdec > 0 ? (now.qpSum - prev.qpSum) / fdec : NaN, freezeS: (now.freezeS ?? 0) - (prev.freezeS ?? 0) });
+    series.push(`${seconds.at(-1).kbps}@${now.h}/${fdec}f`);
     prev = now;
   }
   const st = await page.eval(`(() => { const s = window.__bench; window.__bench = null; return s; })()`);
@@ -251,7 +275,7 @@ async function measure(page, preset) {
     dropped: d('dropped'), lost: d('lost'), nacks: d('nacks'), plis: d('plis'),
     freezes: d('freezes'), freezeS: d('freezeS'), decodedFps: d('fdec') / secs, keyframes: d('kf'),
     qp: d('fdec') ? d('qpSum') / d('fdec') : NaN,
-    decoder: s1.decoder, rttMs: (s1.rtt ?? NaN) * 1000, series,
+    decoder: s1.decoder, rttMs: (s1.rtt ?? NaN) * 1000, series, seconds, ...stillAndMoving(seconds),
   };
 }
 
@@ -287,6 +311,7 @@ try {
       PERCH_SETUP_PORT: String(setup.port), PERCH_SETUP_KEY: setup.key,
       ...(process.env.PERCH_TEST_NETEM ? { PERCH_TEST_NETEM: process.env.PERCH_TEST_NETEM } : {}),
       ...(process.env.PERCH_SYNTHETIC_BUSY ? { PERCH_SYNTHETIC_BUSY: process.env.PERCH_SYNTHETIC_BUSY } : {}),
+      ...(process.env.PERCH_SYNTHETIC_STILL ? { PERCH_SYNTHETIC_STILL: process.env.PERCH_SYNTHETIC_STILL } : {}),
     },
     stdio: ['ignore', 'pipe', 'pipe'],
   });
@@ -383,7 +408,8 @@ try {
       `${r.fps.toFixed(1)} fps shown (${r.missed} skipped) · ${size} · ${r.kbps.toFixed(0)} kbit/s · ` +
       `jitter buffer ${r.jitterMs.toFixed(1)} ms, decode ${r.decodeMs.toFixed(1)} ms, receive→decoded ${r.procMs.toFixed(1)} ms · ` +
       `dropped ${r.dropped}, lost ${r.lost}, nacks ${r.nacks}, plis ${r.plis} · ` +
-      `decoded ${r.decodedFps.toFixed(1)} fps, ${r.freezes} freezes (${r.freezeS.toFixed(1)} s), ${r.keyframes} keyframes, QP ${r.qp.toFixed(1)}`);
+      `decoded ${r.decodedFps.toFixed(1)} fps, ${r.freezes} freezes (${r.freezeS.toFixed(1)} s), ${r.keyframes} keyframes, QP ${r.qp.toFixed(1)}` +
+      (r.stillN || r.movingN ? ` · moving ${r.movingFps.toFixed(1)} fps (${r.movingN} s), still ${r.stillH.toFixed(0)} high at QP ${r.stillQp.toFixed(1)} (${r.stillN} s)` : ''));
     if (process.env.PERCH_BENCH_RELAYTRACE) {
       const rt = await page.eval(`(() => { const q = (a, p) => { const s = [...a].sort((x, y) => x - y); return s.length ? s[Math.floor((s.length - 1) * p)].toFixed(1) : '-'; };
         const T = window.__rt; return T ? ['dec', 'paint', 'gap'].map(k => k + ' ' + q(T[k], 0.5) + '/' + q(T[k], 0.95)).join(' · ') : 'none'; })()`);

@@ -24,3 +24,14 @@ test('netem: a slow link queues packets behind each other, drops past its buffer
   const last = got.at(-1)[1];
   assert.ok(last >= 100 && last < 140, `the last one waited its turn: ${last.toFixed(0)} ms`);
 });
+
+test('netem: a swinging link runs at `low` for the second half of every period', () => {
+  let t = 0;
+  const send = netemSend(() => {}, parseNetem('rate=8000,low=800,period=10,queue=5'), { now: () => t, random: () => 0.5 });
+  // Four 1000-byte packets at once: 1 ms each at 8 Mbit/s (all fit in a 5 ms buffer), 10 ms each at 800 kbit/s.
+  const burst = at => { t = at; const d = send.stats.dropped; for (let i = 0; i < 4; i++) send(Buffer.alloc(1000)); return send.stats.dropped - d; };
+  assert.equal(burst(1000), 0, 'first half: fast');
+  assert.equal(burst(6000), 3, 'second half: slow');
+  assert.equal(burst(11000), 0, 'next period: fast again');
+  assert.equal(burst(17000), 3);
+});

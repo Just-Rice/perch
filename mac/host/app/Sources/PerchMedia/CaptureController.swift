@@ -355,6 +355,13 @@ final class CaptureSession: @unchecked Sendable {
         videoTimers.append(t)
     }
 
+    /// PERCH_SYNTHETIC_STILL as milliseconds moving and still, or nil.
+    static let syntheticStill: (moving: Int, still: Int)? = {
+        let parts = (ProcessInfo.processInfo.environment["PERCH_SYNTHETIC_STILL"] ?? "").split(separator: ",").compactMap { Double($0) }
+        guard parts.count == 2, parts[0] > 0, parts[1] > 0 else { return nil }
+        return (Int(parts[0] * 1000), Int(parts[1] * 1000))
+    }()
+
     private func startPattern() {
         let pattern = SyntheticVideoSource(width: width, height: height)
         let fps = request.fps
@@ -362,10 +369,14 @@ final class CaptureSession: @unchecked Sendable {
         var lastIndex = -1
         let t = DispatchSource.makeTimerSource(queue: videoQueue)
         let interval = 1_000_000 / fps
+        let still = Self.syntheticStill
         t.schedule(deadline: .now(), repeating: .microseconds(interval), leeway: .milliseconds(2))
         t.setEventHandler { [weak self] in
             guard let self else { return }
             let now = hostMicros()
+            // PERCH_SYNTHETIC_STILL=<moving s>,<still s>: the picture stops now and then, like a page being read
+            // between scrolls (the latency bench measures sharpness while it's still, frame rate while it moves).
+            if let still, (Int(now / 1000) % (still.moving + still.still)) >= still.moving { return }
             // One frame a tick. Working the frame out from the clock alone lost one in eight: a tick a little early
             // lands on the last frame's number and the next one skips a number (52 fps of 60 in tests/e2e/
             // latency.bench.mjs, December 2026). After a stall (the Mac slept), jump ahead instead.

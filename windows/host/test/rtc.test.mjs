@@ -161,3 +161,24 @@ test('a lost video packet can be resent long after werift\'s own 128-packet hist
     peer.close();
   }
 });
+
+test('resends get half the target bitrate at most, and a packet over a second old is not resent', () => {
+  let t = 0;
+  const resent = [];
+  const sender = { rtpCache: new Array(128), nackCount: 0, retransmittedPacketsSent: 0, retransmittedBytesSent: 0, headerBytesSent: 0,
+    handleRtcpPacket(p) { if (p.feedback?.count === 1) this.nackCount++; },
+    dtlsTransport: { sendRtp: (payload, header) => { resent.push(header.sequenceNumber); return Promise.resolve(); } } };
+  fixRetransmitHistory(sender, { now: () => t });
+  sender.__perchResend.rateKbps = () => 800; // half of it: 50 bytes a millisecond, 12.5 KB at most saved up
+  for (let seq = 0; seq < 100; seq++) sender.rtpCache[seq % 128] = { header: { sequenceNumber: seq, serializeSize: 12 }, payload: Buffer.alloc(1000) };
+  const nack = lost => sender.handleRtcpPacket(new RtcpTransportLayerFeedback({ feedback: new GenericNack({ senderSsrc: 1, mediaSourceSsrc: 2, lost }) }));
+  t = 500; // 25 KB of budget earned, 12.5 KB kept
+  nack([...Array(40).keys()]);
+  assert.equal(resent.length, 12, 'twelve 1000-byte packets fit the budget; the rest wait for the next request');
+  t = 700; // 10 KB more
+  nack([...Array(40).keys()]);
+  assert.equal(resent.length, 22);
+  t = 1100; // everything is over a second old now
+  nack([...Array(40).keys()]);
+  assert.equal(resent.length, 22, 'too old to be worth resending');
+});

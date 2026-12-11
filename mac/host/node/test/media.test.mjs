@@ -308,11 +308,12 @@ test('bitrate: near where the link last ran out it creeps instead of leaping, an
   const d = new BitrateController({ preset: P.sharp, now: clock.now, sentKbps: () => 3000 });
   clock.tick(5000);
   d.ceiling = 6000;
-  d.ceilingAt = clock.now();
+  d.ceilingAt = d.lastDecrease = clock.now();
   d.target = 3000;
   const ups = [];
-  for (let i = 0; i < 4; i++) { clock.tick(2100); d.onReport({ fractionLost: 0 }); ups.push(d.target); }
-  assert.deepEqual(ups, [3750, 4688, 5100, 5253], 'a quarter a step up to 85% of where it ran out, then 3%');
+  for (let i = 0; i < 5; i++) { clock.tick(1400); d.onReport({ fractionLost: 0 }); ups.push(d.target); }
+  assert.deepEqual(ups, [3000, 3750, 4688, 5100, 5865],
+    'nothing for two seconds after the cut, a quarter a step up to 85% of where it ran out, then 15% once the link has held clean for six seconds (3% before that, as above)');
   // Two minutes later the ceiling is forgotten and normal probing resumes.
   clock.tick(CEILING_MEMORY_MS);
   sent = b.target;

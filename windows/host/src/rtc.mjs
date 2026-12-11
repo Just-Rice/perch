@@ -119,6 +119,14 @@ export function fixFeedbackRouting(router) {
 // again each round trip, and a request repeated before the resend could arrive must not double what goes out.
 export const RESEND_HISTORY = 4096; // a power of two that divides 65536, so sequence numbers wrap cleanly
 const RESEND_GAP_MS = 40;
+// Resends go out at once, outside the pacer: after a burst of loss the browser asks for hundreds of packets, and
+// answering them all at once filled a 2 Mbit/s link's queue for a second, losing nearly everything new behind it
+// (tests/e2e/latency.bench.mjs, December 2026). So they get a budget of RESEND_SHARE of the target bitrate (the
+// media sender says what that is), and a packet older than RESEND_MAX_AGE_MS is not worth sending: its frame is long
+// given up on, and the browser asks for a keyframe instead.
+const RESEND_SHARE = 0.5;
+const RESEND_BURST_MS = 250;
+const RESEND_MAX_AGE_MS = 1000;
 const RTPFB = 205;
 const NACK_FMT = 1;
 export function fixRetransmitHistory(sender, { now = () => performance.now() } = {}) {
@@ -126,12 +134,15 @@ export function fixRetransmitHistory(sender, { now = () => performance.now() } =
   if (sender.__perchResend) return;
   const kept = new Array(RESEND_HISTORY);
   const resentAt = new Float64Array(RESEND_HISTORY);
+  const keptAt = new Float64Array(RESEND_HISTORY);
+  const state = { kept, rateKbps: () => 0 }; // 0: no budget (until a media sender says its target)
+  let tokens = 0, refilled = now();
   // werift writes every packet it sends into rtpCache[sequence % 128]: keep it here as well.
   sender.rtpCache = new Proxy(sender.rtpCache, {
     set(target, key, rtp) {
       target[key] = rtp;
       const seq = rtp?.header?.sequenceNumber;
-      if (Number.isInteger(seq)) { kept[seq % RESEND_HISTORY] = rtp; resentAt[seq % RESEND_HISTORY] = 0; }
+      if (Number.isInteger(seq)) { const i = seq % RESEND_HISTORY; kept[i] = rtp; resentAt[i] = 0; keptAt[i] = now(); }
       return true;
     },
   });
@@ -139,10 +150,17 @@ export function fixRetransmitHistory(sender, { now = () => performance.now() } =
   sender.handleRtcpPacket = packet => {
     if (packet?.type !== RTPFB || packet.feedback?.count !== NACK_FMT || !Array.isArray(packet.feedback.lost)) return orig(packet);
     const t = now();
+    const rate = state.rateKbps() * RESEND_SHARE / 8; // bytes a millisecond
+    if (rate > 0) tokens = Math.min(tokens + (t - refilled) * rate, rate * RESEND_BURST_MS);
+    refilled = t;
     for (const seq of packet.feedback.lost) {
       const i = seq % RESEND_HISTORY;
       let rtp = kept[i];
-      if (!rtp || rtp.header.sequenceNumber !== seq || t - resentAt[i] < RESEND_GAP_MS) continue;
+      if (!rtp || rtp.header.sequenceNumber !== seq || t - resentAt[i] < RESEND_GAP_MS || t - keptAt[i] > RESEND_MAX_AGE_MS) continue;
+      if (rate > 0) {
+        if (tokens < rtp.payload.length) break;
+        tokens -= rtp.payload.length;
+      }
       resentAt[i] = t;
       if (sender.rtxPayloadType != null) {
         rtp = wrapRtx(rtp, sender.rtxPayloadType, sender.rtxSequenceNumber, sender.rtxSsrc);
@@ -157,7 +175,7 @@ export function fixRetransmitHistory(sender, { now = () => performance.now() } =
     packet.feedback.lost = [];
     return orig(packet);
   };
-  sender.__perchResend = { kept };
+  sender.__perchResend = state;
 }
 
 const DATA_CHANNEL_OPEN = 3;

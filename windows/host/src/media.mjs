@@ -65,6 +65,7 @@ const HINT_MS = 3000;
 const HOLD_NOTE_MS = 10000; // a busy picture held below the preset's bitrate this long is noted in host.log
 // An estimate at least this share of what is going out may just be the browser's own back-off echoing our rate.
 const REMB_ECHO = 0.75;
+const CEILING_STALE_MS = 6000;
 // An estimate under this share of what goes out, with hardly anything lost, is stale (_rembBelievable).
 const REMB_STALE = 0.25;
 
@@ -322,8 +323,13 @@ export class BitrateController {
       } else {
         // (Rounded as the target is: else a target clamped to 2389 for 85% of 2811 counted as below it for ever, and
         // stood there for the ceiling's two minutes.)
+        // A ceiling that has held clean for CEILING_STALE_MS since the cut was most likely a burst, not the link (a
+        // session's first second at the preset's rate on a 2 Mbit/s link lost 70-99% and was remembered as a link of
+        // 7-300 kbit/s, two minutes at 3% a second from the floor): past it at 15% a second, as for a guess. Where
+        // the link really is full, the climb meets a queue within a second or two and that cut is remembered anew.
+        const stale = t - this.lastDecrease >= CEILING_STALE_MS && this.evidenceAt <= this.lastDecrease;
         next = this.target < Math.round(this.ceiling * 0.85) ? Math.min(next, this.ceiling * 0.85)
-          : Math.min(next, this.target * (this.ceilingHinted || this.ceilingGuessed ? 1.15 : 1.03));
+          : Math.min(next, this.target * (this.ceilingHinted || this.ceilingGuessed || stale ? 1.15 : 1.03));
       }
     }
     // The browser's estimate is a ceiling only while we are really using the link and something backs it up (onRemb).
@@ -667,6 +673,8 @@ export class MediaSender {
       },
       onHold: why => this.log?.info(`bitrate held at ${this.bitrate.target} kbit/s (${why}; sending ${Math.round(this.sentKbps() ?? 0)})`),
     });
+    // Resends (rtc.mjs fixRetransmitHistory) may use up to half the target on top of it, never a flood of their own.
+    if (this.video?.__perchResend) this.video.__perchResend.rateKbps = () => this.bitrate.target;
     this.pacer = new Pacer({
       rateKbps: () => this.bitrate.target,
       send: (p, f) => this._sendVideoPacket(p, f),

@@ -188,8 +188,26 @@ function stillAndMoving(sec) {
   });
   const mean = (a, f) => { const v = a.map(f).filter(Number.isFinite); return v.length ? v.reduce((p, q) => p + q, 0) / v.length : NaN; };
   return { movingFps: mean(moving, x => x.fresh), movingFreezeS: moving.reduce((a, x) => a + x.freezeS, 0),
-    stillQp: mean(still, x => x.qp), stillH: mean(still, x => x.h), movingN: moving.length, stillN: still.length };
+    stillQp: mean(still, x => x.qp), stillDetail: mean(still, x => x.detail), stillH: mean(still, x => x.h), movingN: moving.length, stillN: still.length };
 }
+
+// How much fine detail is in the picture as the viewer sees it (drawn at 1280x720, whatever size was sent): the mean
+// difference between neighbouring pixels across the test picture's noise (its lower half). Blur from a coarse
+// quantiser or a smaller picture scaled up both lower it; only comparisons mean anything.
+const DETAIL = `(() => {
+  const v = document.getElementById('video');
+  if (!v.videoWidth) return NaN;
+  const c = window.__detail ??= new OffscreenCanvas(1280, 720).getContext('2d', { willReadFrequently: true });
+  c.drawImage(v, 0, 0, 1280, 720);
+  const d = c.getImageData(160, 420, 960, 240).data;
+  let sum = 0, n = 0;
+  for (let y = 0; y < 240; y += 2) for (let x = 0; x < 959; x++) {
+    const i = (y * 960 + x) * 4;
+    sum += Math.abs(d[i + 1] - d[i + 5]);
+    n++;
+  }
+  return sum / n;
+})()`;
 
 const pct = (a, p) => a.length ? a[Math.min(a.length - 1, Math.floor(a.length * p))] : NaN;
 
@@ -238,10 +256,10 @@ async function measure(page, preset) {
     // delay shows how long the biggest frames take to get through.
     if (process.env.PERCH_BENCH_KEYFRAMES) await page.eval(`window.__perch.conn.send({ t: 'keyframe' })`);
     await sleep(1000);
-    const now = await page.eval(STATS + `.then(o => Object.assign(o, { h: document.getElementById('video').videoHeight, fresh: window.__bench?.fresh ?? 0 }))`);
+    const now = await page.eval(STATS + `.then(o => Object.assign(o, { h: document.getElementById('video').videoHeight, fresh: window.__bench?.fresh ?? 0, detail: ${DETAIL} }))`);
     const fdec = now.fdec - prev.fdec;
     seconds.push({ kbps: Math.round((now.bytes - prev.bytes) * 8 / 1000), h: now.h, fdec, fresh: now.fresh - (prev.fresh ?? 0),
-      qp: fdec > 0 ? (now.qpSum - prev.qpSum) / fdec : NaN, freezeS: (now.freezeS ?? 0) - (prev.freezeS ?? 0) });
+      qp: fdec > 0 ? (now.qpSum - prev.qpSum) / fdec : NaN, detail: now.detail, freezeS: (now.freezeS ?? 0) - (prev.freezeS ?? 0) });
     series.push(`${seconds.at(-1).kbps}@${now.h}/${fdec}f`);
     prev = now;
   }
@@ -409,7 +427,7 @@ try {
       `jitter buffer ${r.jitterMs.toFixed(1)} ms, decode ${r.decodeMs.toFixed(1)} ms, receive→decoded ${r.procMs.toFixed(1)} ms · ` +
       `dropped ${r.dropped}, lost ${r.lost}, nacks ${r.nacks}, plis ${r.plis} · ` +
       `decoded ${r.decodedFps.toFixed(1)} fps, ${r.freezes} freezes (${r.freezeS.toFixed(1)} s), ${r.keyframes} keyframes, QP ${r.qp.toFixed(1)}` +
-      (r.stillN || r.movingN ? ` · moving ${r.movingFps.toFixed(1)} fps (${r.movingN} s), still ${r.stillH.toFixed(0)} high at QP ${r.stillQp.toFixed(1)} (${r.stillN} s)` : ''));
+      (r.stillN || r.movingN ? ` · moving ${r.movingFps.toFixed(1)} fps (${r.movingN} s), still ${r.stillH.toFixed(0)} high, detail ${r.stillDetail.toFixed(2)} (${r.stillN} s)` : ''));
     if (process.env.PERCH_BENCH_RELAYTRACE) {
       const rt = await page.eval(`(() => { const q = (a, p) => { const s = [...a].sort((x, y) => x - y); return s.length ? s[Math.floor((s.length - 1) * p)].toFixed(1) : '-'; };
         const T = window.__rt; return T ? ['dec', 'paint', 'gap'].map(k => k + ' ' + q(T[k], 0.5) + '/' + q(T[k], 0.95)).join(' · ') : 'none'; })()`);

@@ -853,3 +853,28 @@ test('bitrate: on the home Wi-Fi too, a still screen is not cut for a phone napp
   clock.tick(1100); b.onReport({ fractionLost: 0, rtt: 0.15 });
   assert.ok(b.target < before, `cut while frames are dropped: ${before} → ${b.target}`);
 });
+
+test('bitrate: a still screen moving again is not cut by the estimate the trickle left behind', () => {
+  // Busy, still for six seconds (a trickle), busy again: Chrome's estimate is 35-50 kbit/s for several seconds while
+  // 5-6 Mbit/s arrive with nothing lost and no queue. Not a link that is full.
+  const clock = fakeClock();
+  let sent = 6000;
+  const b = new BitrateController({ preset: P.balanced, now: clock.now, sentKbps: () => sent });
+  clock.tick(5000);
+  b.target = 7000;
+  for (let i = 0; i < 6; i++) { clock.tick(1000); sent = 10; b.onReport({ fractionLost: 0, rtt: 0.03 }); b.onRemb(40_000); }
+  sent = 5600;
+  // Moving again: the first burst blips the round trip once (40 ms of queue), then the link is clean.
+  clock.tick(500);
+  b.onReport({ fractionLost: 0, rtt: 0.07 });
+  for (let i = 0; i < 6; i++) { clock.tick(1000); b.onReport({ fractionLost: 0, rtt: 0.03 }); b.onRemb((35 + i * 3) * 1000); }
+  assert.ok(b.target >= 3000, `cut at most once on the estimate: ${b.target}`);
+  // An estimate that low with packets going missing is believed.
+  clock.tick(1100);
+  sent = b.target * 0.95;
+  const held = b.target;
+  b.onReport({ fractionLost: 0.06, rtt: 0.03 });
+  clock.tick(1100);
+  b.onRemb(1_000_000);
+  assert.ok(b.target < held, `followed once loss backs it up: ${held} → ${b.target}`);
+});

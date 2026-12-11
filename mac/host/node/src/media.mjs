@@ -65,6 +65,8 @@ const HINT_MS = 3000;
 const HOLD_NOTE_MS = 10000; // a busy picture held below the preset's bitrate this long is noted in host.log
 // An estimate at least this share of what is going out may just be the browser's own back-off echoing our rate.
 const REMB_ECHO = 0.75;
+// An estimate under this share of what goes out, with hardly anything lost, is stale (_rembBelievable).
+const REMB_STALE = 0.25;
 
 const randomU32 = () => Math.floor(Math.random() * U32);
 const randomU16 = () => Math.floor(Math.random() * 65536);
@@ -104,7 +106,8 @@ export class BitrateController {
     this.rtts = [];         // [time, rtt] over the last RTT_WINDOW_MS, for the shortest round trip
     this.queues = [];       // the queueing delay (ms) in the last two round trips
     this.hintAt = -Infinity;
-    this.evidenceAt = -Infinity; // the last loss or growing queue (what a cut of our own can't cause)
+    this.evidenceAt = -Infinity;
+    this.lossAt = -Infinity;    // the last loss above LOSS_HINT // the last loss or growing queue (what a cut of our own can't cause)
     this.linkSlow = false;  // what `link` says
     this.rawSlow = false;   // what the numbers say right now, and since when
     this.rawSince = now();
@@ -265,7 +268,7 @@ export class BitrateController {
     const t = this.now();
     this.noteRtt(rtt);
     this.loss = this.loss * 0.6 + fractionLost * 0.4;
-    if (fractionLost > LOSS_HINT) this.hintAt = this.evidenceAt = t;
+    if (fractionLost > LOSS_HINT) this.hintAt = this.evidenceAt = this.lossAt = t;
     this._trackLink(t);
     const probing = this._probing();
     const queued = this._queueFull(probing ? QUEUE_PROBE_MS : QUEUE_FULL_MS) && !this._stillScreen();
@@ -283,7 +286,7 @@ export class BitrateController {
       // What the viewer got while packets queued is what the link carries, however much more went in.
       const got = this.deliveredKbps();
       if (queued && got !== null && got > 0) to = Math.min(to, got * easy);
-      if (this.remb && t - this.rembAt < 2000) to = Math.min(to, Math.max(this.remb * 0.95, this.target * 0.5));
+      if (this.remb && t - this.rembAt < 2000 && this._rembBelievable(t)) to = Math.min(to, Math.max(this.remb * 0.95, this.target * 0.5));
       const why = fractionLost > 0.1 ? `${Math.round(fractionLost * 100)}% lost` : `packets queueing ${Math.round(this.queueMs)} ms`;
       this._cut(t, Math.max(to, this.target * 0.25), why, fractionLost);
     } else if (fractionLost < 0.02 && this.queueMs < QUEUE_HINT_MS && t - this.lastDecrease > 2000 && t - this.lastIncrease > 1000) {
@@ -324,7 +327,7 @@ export class BitrateController {
       }
     }
     // The browser's estimate is a ceiling only while we are really using the link and something backs it up (onRemb).
-    if (this.remb && t - this.rembAt < 5000 && !quiet && this._hinted(t)) next = Math.min(next, Math.max(this.target, this.remb));
+    if (this.remb && t - this.rembAt < 5000 && !quiet && this._hinted(t) && this._rembBelievable(t)) next = Math.min(next, Math.max(this.target, this.remb));
     return Math.max(next, this.target);
   }
 
@@ -346,6 +349,18 @@ export class BitrateController {
     return this._appLimited() && !this.holdingBack();
   }
 
+  // Whether the browser's estimate can be right. One under a quarter of what goes out, while hardly anything is lost,
+  // can't be: the viewer is getting four times that. It is what a trickle taught it: when a still screen starts
+  // moving again, Chrome's estimate stays at 35-50 kbit/s for many seconds (it climbs 8% a second from there) while 5-6
+  // Mbit/s arrive with nothing lost. Followed, each cut re-armed the next: 7 Mbit/s to the 300 kbit/s floor, halving
+  // every second, on a link with no limit at all (tests/e2e/latency.bench.mjs, PERCH_SYNTHETIC_STILL, December 2026),
+  // as on the owner's work Wi-Fi (the estimate at 39 kbit/s, host.log, December 2026). A link that really is that
+  // slow loses packets or queues them by the second within a moment, and that is acted on.
+  _rembBelievable(t) {
+    const sent = this.sentKbps();
+    return sent === null || this._appLimited() || this.remb >= sent * REMB_STALE || t - this.lossAt < HINT_MS;
+  }
+
   // REMB: the browser's estimate of how much it can receive, in bits per second.
   onRemb(bps) {
     const t = this.now();
@@ -362,6 +377,7 @@ export class BitrateController {
     // Nothing else says the link is full (no queue building, hardly any loss): the estimate fell on jitter. Not
     // followed. If the link really is full, the round trip grows or packets go missing within a second or two.
     if (!this._hinted(t)) return;
+    if (!this._rembBelievable(t)) return;
     // Busy and the browser says it's getting too much: follow it down, but by at most half, once a second.
     if (t - this.lastDecrease < 1000) return;
     // After a cut, Chrome's estimate is 85% of what it now receives for as long as its detector still sees the

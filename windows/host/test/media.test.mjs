@@ -138,6 +138,21 @@ test('pacer: a big keyframe leaves over several ticks within ~2.5x the target ra
   pacer.stop();
 });
 
+test('pacer: a keyframe while the screen is still goes at the target rate itself, not in a burst', () => {
+  const clock = fakeClock();
+  const sent = [];
+  const pacer = new Pacer({ rateKbps: () => 4000, send: p => sent.push(clock.now()), now: clock.now, calm: () => true });
+  const packets = Array.from({ length: 100 }, () => ({ payload: Buffer.alloc(1200), marker: false }));
+  pacer.push({ packets, bytes: 120000, keyframe: true, ts: 1 });
+  clearInterval(pacer.timer);
+  pacer.timer = null;
+  for (let i = 0; i < 400 && sent.length < 100; i++) { clock.tick(5); pacer._tick(); }
+  // 4000 kbps = 500 bytes per ms: 120 kB takes about 240 ms (in a burst, 96).
+  const span = sent.at(-1) - sent[0];
+  assert.ok(span >= 220 && span <= 260, `spread over ${span} ms`);
+  pacer.stop();
+});
+
 test('pacer: when far behind it drops what is queued and asks for a keyframe', () => {
   const clock = fakeClock();
   let overflows = 0;

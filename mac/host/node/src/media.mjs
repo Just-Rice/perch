@@ -484,10 +484,13 @@ export class ResolutionGovernor {
 // that size: then the size the link carries at 60 frames a second (ResolutionGovernor's cap), as Smooth does, and the
 // full size again once the screen has been still a moment (the link is idle then, so the sharp picture costs nothing
 // in smoothness). Moving, and the link keeping up (a pointer moving over text: small frames), keeps the full size.
-// Fed the app's 'pace' reports every half second: new pictures the screen gave, and frames the encoder dropped.
+// Fed the app's 'pace' reports every half second: new pictures the screen gave, frames the encoder dropped, and the
+// bytes it made. Moving frames that take nearly all the bitrate say the same as dropped ones, and say it sooner: a
+// scroll at full size on a tight link was half a second of big, late frames before the first drop.
 export const MOVING_FPS = 8;     // new pictures a second that make a moving screen (sharpening repeats are not new)
 export const STRUGGLE_SHARE = 0.15; // dropped frames, as a share of new pictures, that say the link can't keep up
 export const STILL_FOR_MS = 1000;   // still this long: the full size again
+export const HEAVY_SHARE = 0.9;     // moving frames' bytes, as a share of the target bitrate, that say the same
 export class MotionSizer {
   constructor() { this.reset(); }
 
@@ -495,7 +498,7 @@ export class MotionSizer {
 
   // `tight`: the link's size (ResolutionGovernor's cap) is smaller than the full size. `dropping`: the computer's own
   // queue dropped frames just now. Returns true when `shrunk` changed.
-  update({ ms, pictures, dropped }, { tight, dropping = false }) {
+  update({ ms, pictures, dropped, bytes = 0 }, { tight, dropping = false, targetKbps = 0 }) {
     if (!(ms > 0)) return false;
     const moving = pictures * 1000 / ms >= MOVING_FPS;
     if (!moving) {
@@ -504,7 +507,8 @@ export class MotionSizer {
       return false;
     }
     this.stillMs = 0;
-    const struggling = dropping || dropped >= Math.max(1, pictures * STRUGGLE_SHARE);
+    const heavy = targetKbps > 0 && bytes * 8 / ms >= targetKbps * HEAVY_SHARE;
+    const struggling = dropping || heavy || dropped >= Math.max(1, pictures * STRUGGLE_SHARE);
     if (!this.shrunk && tight && struggling) { this.shrunk = true; return true; }
     return false;
   }
@@ -565,8 +569,9 @@ export class FpsGovernor {
 // because a late frame is worth less than a fresh one. A keyframe at the head of the queue gets extra time for its
 // own size, so a big keyframe on a slow link is not dropped over and over.
 export class Pacer {
-  constructor({ rateKbps, send, onOverflow = () => {}, now = () => performance.now(), tickMs = 5, burst = 2.5, maxQueueMs = 300 }) {
-    Object.assign(this, { rateKbps, send, onOverflow, now, tickMs, burst, maxQueueMs });
+  constructor({ rateKbps, send, onOverflow = () => {}, now = () => performance.now(), tickMs = 5, burst = 2.5, maxQueueMs = 300,
+    calm = () => false }) {
+    Object.assign(this, { rateKbps, send, onOverflow, now, tickMs, burst, maxQueueMs, calm });
     this.queue = [];   // frames: {packets, next, bytes, keyframe, at, ts}
     this.tokens = 0;   // bytes we may still send now
     this.last = now();
@@ -580,8 +585,13 @@ export class Pacer {
     return n;
   }
 
-  _bytesPerMs() {
-    return Math.max(FLOOR_KBPS, this.rateKbps()) * this.burst / 8;
+  // A keyframe while the screen is still (calm: Balanced going back to its full size, a sharpening keyframe) goes at
+  // the target rate itself, not in a burst: nothing else is waiting, and a burst of a full-size keyframe queued 700 ms
+  // on a 4 Mbit/s link, which bitrate control took for a full link (1.9 Mbit/s cut to 0.4; tests/e2e/latency.bench.mjs,
+  // PERCH_SYNTHETIC_STILL, December 2026).
+  _bytesPerMs(head = this.queue[0]) {
+    const burst = head?.keyframe && this.calm() ? 1 : this.burst;
+    return Math.max(FLOOR_KBPS, this.rateKbps()) * burst / 8;
   }
 
   // Returns false when the frame was refused because the queue overflowed (the caller then waits for a keyframe).
@@ -589,7 +599,7 @@ export class Pacer {
     const t = this.now();
     if (this.queue.length) {
       const head = this.queue[0];
-      const allowance = this.maxQueueMs + (head.keyframe ? head.bytes / this._bytesPerMs() : 0);
+      const allowance = this.maxQueueMs + (head.keyframe ? head.bytes / this._bytesPerMs(head) : 0);
       if (t - head.at > allowance) {
         this.clear();
         this.drops++;
@@ -708,6 +718,7 @@ export class MediaSender {
     if (this.video?.__perchResend) this.video.__perchResend.rateKbps = () => this.bitrate.target;
     this.pacer = new Pacer({
       rateKbps: () => this.bitrate.target,
+      calm: () => this.bitrate._appLimited(),
       send: (p, f) => this._sendVideoPacket(p, f),
       onOverflow: (freshKeyframe) => {
         this.droppedAt = now();

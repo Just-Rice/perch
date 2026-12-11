@@ -534,8 +534,9 @@ export class FpsGovernor {
 // because a late frame is worth less than a fresh one. A keyframe at the head of the queue gets extra time for its
 // own size, so a big keyframe on a slow link is not dropped over and over.
 export class Pacer {
-  constructor({ rateKbps, send, onOverflow = () => {}, now = () => performance.now(), tickMs = 5, burst = 2.5, maxQueueMs = 300 }) {
-    Object.assign(this, { rateKbps, send, onOverflow, now, tickMs, burst, maxQueueMs });
+  constructor({ rateKbps, send, onOverflow = () => {}, now = () => performance.now(), tickMs = 5, burst = 2.5, maxQueueMs = 300,
+    calm = () => false }) {
+    Object.assign(this, { rateKbps, send, onOverflow, now, tickMs, burst, maxQueueMs, calm });
     this.queue = [];   // frames: {packets, next, bytes, keyframe, at, ts}
     this.tokens = 0;   // bytes we may still send now
     this.last = now();
@@ -549,8 +550,13 @@ export class Pacer {
     return n;
   }
 
-  _bytesPerMs() {
-    return Math.max(FLOOR_KBPS, this.rateKbps()) * this.burst / 8;
+  // A keyframe while the screen is still (calm: Balanced going back to its full size, a sharpening keyframe) goes at
+  // the target rate itself, not in a burst: nothing else is waiting, and a burst of a full-size keyframe queued 700 ms
+  // on a 4 Mbit/s link, which bitrate control took for a full link (1.9 Mbit/s cut to 0.4; tests/e2e/latency.bench.mjs,
+  // PERCH_SYNTHETIC_STILL, December 2026).
+  _bytesPerMs(head = this.queue[0]) {
+    const burst = head?.keyframe && this.calm() ? 1 : this.burst;
+    return Math.max(FLOOR_KBPS, this.rateKbps()) * burst / 8;
   }
 
   // Returns false when the frame was refused because the queue overflowed (the caller then waits for a keyframe).
@@ -558,7 +564,7 @@ export class Pacer {
     const t = this.now();
     if (this.queue.length) {
       const head = this.queue[0];
-      const allowance = this.maxQueueMs + (head.keyframe ? head.bytes / this._bytesPerMs() : 0);
+      const allowance = this.maxQueueMs + (head.keyframe ? head.bytes / this._bytesPerMs(head) : 0);
       if (t - head.at > allowance) {
         this.clear();
         this.drops++;
@@ -677,6 +683,7 @@ export class MediaSender {
     if (this.video?.__perchResend) this.video.__perchResend.rateKbps = () => this.bitrate.target;
     this.pacer = new Pacer({
       rateKbps: () => this.bitrate.target,
+      calm: () => this.bitrate._appLimited(),
       send: (p, f) => this._sendVideoPacket(p, f),
       onOverflow: (freshKeyframe) => {
         this.droppedAt = now();

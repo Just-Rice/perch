@@ -96,7 +96,7 @@ final class CaptureSession: @unchecked Sendable {
     var onPace: (([String: Any]) -> Void)?
     private var paceAt: UInt64 = 0
     private var pacePictures = 0
-    private var paceEncoded = 0, paceDropped = 0 // behind dropLock (the encoder's callbacks)
+    private var paceEncoded = 0, paceDropped = 0, paceBytes = 0 // behind dropLock (the encoder's callbacks)
     var canSend: () -> Bool = { true }
     var log: (String) -> Void = { _ in }
     /// Windows left out of the picture (the privacy curtain). Set before start(); change later with setExcluded.
@@ -190,6 +190,7 @@ final class CaptureSession: @unchecked Sendable {
             let gotKeyframe = self.dropLock.withLock { () -> Bool in
                 self.newestWasDropped = false
                 self.paceEncoded += 1
+                self.paceBytes += frame.annexB.count
                 if frame.isKeyframe { self.keyframeDrops = 0 }
                 return frame.isKeyframe
             }
@@ -408,15 +409,15 @@ final class CaptureSession: @unchecked Sendable {
         if paceAt == 0 { paceAt = now }
         let ms = Int((now &- paceAt) / 1000)
         guard ms >= 500 else { return }
-        let (encoded, dropped) = dropLock.withLock { () -> (Int, Int) in
-            defer { paceEncoded = 0; paceDropped = 0 }
-            return (paceEncoded, paceDropped)
+        let (encoded, dropped, bytes) = dropLock.withLock { () -> (Int, Int, Int) in
+            defer { paceEncoded = 0; paceDropped = 0; paceBytes = 0 }
+            return (paceEncoded, paceDropped, paceBytes)
         }
         let pictures = pacePictures
         pacePictures = 0
         paceAt = now
         if pictures == 0 && encoded == 0 && dropped == 0 { return }
-        onPace?(["e": "pace", "ms": ms, "pictures": pictures, "encoded": encoded, "dropped": dropped, "fps": request.fps,
+        onPace?(["e": "pace", "ms": ms, "pictures": pictures, "encoded": encoded, "dropped": dropped, "bytes": bytes, "fps": request.fps,
                  "width": width, "height": height])
     }
 

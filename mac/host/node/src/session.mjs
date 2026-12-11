@@ -520,7 +520,8 @@ export class Session {
     const cap = this.governor.cap;
     const tight = cap !== null && cap < this.wantedEdge();
     const dropping = !!this.media && this.media.now() - this.media.droppedAt < 1000;
-    if (!this.motion.update({ ms: n(ev.ms, 10000), pictures: n(ev.pictures, 10000), dropped: n(ev.dropped, 10000) }, { tight, dropping })) return;
+    const update = { ms: n(ev.ms, 10000), pictures: n(ev.pictures, 10000), dropped: n(ev.dropped, 10000), bytes: n(ev.bytes, 1e9) };
+    if (!this.motion.update(update, { tight, dropping, targetKbps: this.media?.bitrate.target ?? 0 })) return;
     this.log?.info(this.motion.shrunk ? `moving faster than the link carries: ${this.captureEdge()} px while it moves`
       : `still: the full ${this.captureEdge()} px again`);
     this.hub.captureChanged(this);

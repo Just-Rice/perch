@@ -473,6 +473,37 @@ export class ResolutionGovernor {
   }
 }
 
+// Balanced's aim is Sharp's picture while the screen is still and Smooth's frame rate while it moves. So it sends the
+// full-size picture (what the viewer's screen shows) except while the screen moves faster than the link can carry at
+// that size: then the size the link carries at 60 frames a second (ResolutionGovernor's cap), as Smooth does, and the
+// full size again once the screen has been still a moment (the link is idle then, so the sharp picture costs nothing
+// in smoothness). Moving, and the link keeping up (a pointer moving over text: small frames), keeps the full size.
+// Fed the app's 'pace' reports every half second: new pictures the screen gave, and frames the encoder dropped.
+export const MOVING_FPS = 8;     // new pictures a second that make a moving screen (sharpening repeats are not new)
+export const STRUGGLE_SHARE = 0.15; // dropped frames, as a share of new pictures, that say the link can't keep up
+export const STILL_FOR_MS = 1000;   // still this long: the full size again
+export class MotionSizer {
+  constructor() { this.reset(); }
+
+  reset() { this.shrunk = false; this.stillMs = 0; }
+
+  // `tight`: the link's size (ResolutionGovernor's cap) is smaller than the full size. `dropping`: the computer's own
+  // queue dropped frames just now. Returns true when `shrunk` changed.
+  update({ ms, pictures, dropped }, { tight, dropping = false }) {
+    if (!(ms > 0)) return false;
+    const moving = pictures * 1000 / ms >= MOVING_FPS;
+    if (!moving) {
+      this.stillMs += ms;
+      if (this.shrunk && this.stillMs >= STILL_FOR_MS) { this.shrunk = false; return true; }
+      return false;
+    }
+    this.stillMs = 0;
+    const struggling = dropping || dropped >= Math.max(1, pictures * STRUGGLE_SHARE);
+    if (!this.shrunk && tight && struggling) { this.shrunk = true; return true; }
+    return false;
+  }
+}
+
 // Frame rate from the link, between a preset's fps (30) and maxFps (60). Up to 60 only after the link has carried
 // the current picture's 60-frame needs with room to spare for a few readings in a row; back to 30 after two readings
 // short of them, so a busy link never trades readable text for motion. A preset whose starting bitrate already has

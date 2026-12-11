@@ -9,7 +9,7 @@ import { bindingHash, bindProof, quickChallenge, sdpFingerprint } from '../../..
 import { toB64url, fromB64url, equalBytes } from '../../../site/js/shared/bytes.js';
 import { PROTO, AUTH_TIMEOUT_MS, QUALITY, EDGE_NEEDS_KBPS } from '../../../site/js/shared/proto.js';
 import { AuthError } from './auth.mjs';
-import { MediaSender, ResolutionGovernor, FpsGovernor, ladderAtLeast, FLOOR_KBPS } from './media.mjs';
+import { MediaSender, ResolutionGovernor, FpsGovernor, MotionSizer, ladderAtLeast, FLOOR_KBPS } from './media.mjs';
 import { relayDay } from './wsrelay.mjs';
 import { readAnswer, sessionKeys } from '../../../site/js/shared/wsrelay.js';
 import { validateInput, RateLimiter, POINTER_RATE, INPUT_RATE, CONTROL_RATE } from './input.mjs';
@@ -67,6 +67,7 @@ export class Session {
     this.away = false;          // the viewer's page is out of sight: no picture sent ('away')
     this.needKey = false;       // back from away: nothing sent until a keyframe
     this.governor = new ResolutionGovernor();
+    this.motion = new MotionSizer(); // Balanced: the full size unless moving faster than the link carries
     this.qpLift = 0;            // how far Sharp's detail cap has given way to a slow link (see QP_MIN_FPS)
     this.qpLiftFor = null;
     this.fpsGovernor = new FpsGovernor();
@@ -504,10 +505,25 @@ export class Session {
     return this.fpsGovernor.fps;
   }
 
-  // What to capture at right now: wantedEdge, less if the link can't carry it (unless the preset holds its size).
+  // What to capture at right now: wantedEdge, less if the link can't carry it (unless the preset holds its size; and
+  // in an adaptive preset, Balanced, only while the screen moves faster than the link carries: see MotionSizer).
   captureEdge() {
     if (this._holdsSize()) return this.wantedEdge();
+    if (this._preset().adaptive && !this.motion.shrunk) return this.wantedEdge();
     return Math.min(this.wantedEdge(), this.governor.cap ?? Infinity);
+  }
+
+  // The app's half-second report on the screen and the encoder (see MotionSizer).
+  notePace(ev) {
+    if (this.guest || this.state !== 'ready' || !this._preset().adaptive) return;
+    const n = (x, max) => (typeof x === 'number' && Number.isFinite(x) && x >= 0 && x <= max ? x : 0);
+    const cap = this.governor.cap;
+    const tight = cap !== null && cap < this.wantedEdge();
+    const dropping = !!this.media && this.media.now() - this.media.droppedAt < 1000;
+    if (!this.motion.update({ ms: n(ev.ms, 10000), pictures: n(ev.pictures, 10000), dropped: n(ev.dropped, 10000) }, { tight, dropping })) return;
+    this.log?.info(this.motion.shrunk ? `moving faster than the link carries: ${this.captureEdge()} px while it moves`
+      : `still: the full ${this.captureEdge()} px again`);
+    this.hub.captureChanged(this);
   }
 
   // The coarsest the encoder may go (H.264 quantiser), or undefined for no limit beyond its own.
@@ -604,6 +620,7 @@ export class Session {
         this.quality = msg.preset;
         this.media.setQuality(msg.preset);
         this.governor.reset();
+        this.motion.reset();
         this._presetRates();
         this.hub.captureChanged(this);
         return;

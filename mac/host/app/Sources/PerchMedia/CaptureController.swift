@@ -90,6 +90,13 @@ final class CaptureSession: @unchecked Sendable {
     var onVideo: ((EncodedFrame) -> Void)?
     var onAudio: ((UInt64, Data) -> Void)?
     var onFailure: ((Error) -> Void)?
+    /// Every half second while capturing: how many new pictures the screen gave, how many frames the encoder made and
+    /// how many it dropped (its rate control could not fit them in the bitrate). The host tells a moving screen the
+    /// link can't keep up with (Balanced makes the picture smaller then) from one it can (a pointer moving: no need).
+    var onPace: (([String: Any]) -> Void)?
+    private var paceAt: UInt64 = 0
+    private var pacePictures = 0
+    private var paceEncoded = 0, paceDropped = 0 // behind dropLock (the encoder's callbacks)
     var canSend: () -> Bool = { true }
     var log: (String) -> Void = { _ in }
     /// Windows left out of the picture (the privacy curtain). Set before start(); change later with setExcluded.
@@ -182,6 +189,7 @@ final class CaptureSession: @unchecked Sendable {
             guard let self else { return }
             let gotKeyframe = self.dropLock.withLock { () -> Bool in
                 self.newestWasDropped = false
+                self.paceEncoded += 1
                 if frame.isKeyframe { self.keyframeDrops = 0 }
                 return frame.isKeyframe
             }
@@ -193,6 +201,7 @@ final class CaptureSession: @unchecked Sendable {
             guard let self else { return }
             let relax = self.dropLock.withLock { () -> Bool in
                 self.newestWasDropped = true
+                self.paceDropped += 1
                 guard wasForcedKeyframe else { return false }
                 self.keyframeDrops += 1
                 return self.keyframeDrops >= Self.keyframeDropsBeforeRelax
@@ -355,6 +364,7 @@ final class CaptureSession: @unchecked Sendable {
         guard CVPixelBufferGetWidth(pb) == width, CVPixelBufferGetHeight(pb) == height else { return }
         lastPixelBuffer = pb
         lastNewPicture = hostMicros()
+        pacePictures += 1
         encode(pb, pts: pts)
     }
 
@@ -367,7 +377,9 @@ final class CaptureSession: @unchecked Sendable {
         let t = DispatchSource.makeTimerSource(queue: videoQueue)
         t.schedule(deadline: .now() + .milliseconds(40), repeating: .milliseconds(40), leeway: .milliseconds(5))
         t.setEventHandler { [weak self] in
-            guard let self, let pb = self.lastPixelBuffer else { return }
+            guard let self else { return }
+            self.reportPace()
+            guard let pb = self.lastPixelBuffer else { return }
             let now = hostMicros()
             let idle = now &- self.lastEncode
             let dropped = self.dropLock.withLock { self.newestWasDropped }
@@ -390,6 +402,24 @@ final class CaptureSession: @unchecked Sendable {
         return (Int(parts[0] * 1000), Int(parts[1] * 1000))
     }()
 
+    /// Video queue: every half second, onPace with what happened since the last one (nothing while nothing happened).
+    private func reportPace() {
+        let now = hostMicros()
+        if paceAt == 0 { paceAt = now }
+        let ms = Int((now &- paceAt) / 1000)
+        guard ms >= 500 else { return }
+        let (encoded, dropped) = dropLock.withLock { () -> (Int, Int) in
+            defer { paceEncoded = 0; paceDropped = 0 }
+            return (paceEncoded, paceDropped)
+        }
+        let pictures = pacePictures
+        pacePictures = 0
+        paceAt = now
+        if pictures == 0 && encoded == 0 && dropped == 0 { return }
+        onPace?(["e": "pace", "ms": ms, "pictures": pictures, "encoded": encoded, "dropped": dropped, "fps": request.fps,
+                 "width": width, "height": height])
+    }
+
     private func startPattern() {
         let pattern = SyntheticVideoSource(width: width, height: height)
         let fps = request.fps
@@ -404,7 +434,8 @@ final class CaptureSession: @unchecked Sendable {
             let now = hostMicros()
             // PERCH_SYNTHETIC_STILL=<moving s>,<still s>: the picture stops now and then, like a page being read
             // between scrolls (the latency bench measures sharpness while it's still, frame rate while it moves).
-            if let still, (Int(now / 1000) % (still.moving + still.still)) >= still.moving { return }
+            // (One picture at the start even then, as ScreenCaptureKit gives one after a change of size.)
+            if let still, lastIndex >= 0, (Int(now / 1000) % (still.moving + still.still)) >= still.moving { return }
             // One frame a tick. Working the frame out from the clock alone lost one in eight: a tick a little early
             // lands on the last frame's number and the next one skips a number (52 fps of 60 in tests/e2e/
             // latency.bench.mjs, December 2026). After a stall (the Mac slept), jump ahead instead.
@@ -740,6 +771,7 @@ public final class CaptureController: @unchecked Sendable {
             s.canSend = { [weak self] in self?.canSendVideo() ?? false }
             s.log = { [weak self] in self?.log($0) }
             s.onVideo = { [weak self] frame in self?.onVideo?(frame) }
+            s.onPace = { [weak self] e in self?.onEvent?(e) }
             s.onAudio = { [weak self] pts, packet in self?.onAudio?(pts, packet) }
             s.onFailure = { [weak self, weak s] error in
                 DispatchQueue.main.async { if let self, let s { self.failed(s, error) } }

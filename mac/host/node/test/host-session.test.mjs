@@ -17,7 +17,7 @@ import { fromB64url, randomBytes } from '../../../site/js/shared/bytes.js';
 import { startHost, TEST_ORIGIN, TEST_RP_ID, TEST_SITE } from './fake-app.mjs';
 import { SoftViewer, Refused, parsePairLink } from './soft-viewer.mjs';
 import { CLIP_PART_CHARS, Session } from '../src/session.mjs';
-import { ResolutionGovernor } from '../src/media.mjs';
+import { ResolutionGovernor, MotionSizer } from '../src/media.mjs';
 import { QUALITY } from '../../../site/js/shared/proto.js';
 import { SoftAuthenticator } from './soft-authenticator.mjs';
 
@@ -1296,13 +1296,21 @@ test('Sharp keeps its picture size on a slow link; the other presets step down',
     for (let i = 0; i < 2; i++) if (!s._holdsSize()) s.governor.update(400, s.wantedEdge());
     return [s.captureEdge(), s.captureMaxQp()];
   };
-  assert.deepEqual(sizeFor('balanced'), [640, undefined], 'Balanced gets a smaller picture');
+  assert.deepEqual(sizeFor('smooth'), [640, undefined], 'Smooth gets a smaller picture');
   assert.deepEqual(sizeFor('sharp'), [QUALITY.sharp.maxEdge, 30], 'Sharp keeps every pixel and caps the blur');
+  // Balanced: every pixel while the screen is still; the link's size only while it moves faster than the link carries.
+  const b = standIn('balanced');
+  for (let i = 0; i < 2; i++) b.governor.update(400, b.wantedEdge());
+  assert.deepEqual([b.captureEdge(), b.captureMaxQp()], [QUALITY.balanced.maxEdge, undefined], 'Balanced, still: full size');
+  b.motion.update({ ms: 500, pictures: 30, dropped: 8 }, { tight: true });
+  assert.equal(b.captureEdge(), 640, 'Balanced, moving faster than the link: the link\'s size');
+  b.motion.update({ ms: 1000, pictures: 0, dropped: 0 }, { tight: true });
+  assert.equal(b.captureEdge(), QUALITY.balanced.maxEdge, 'Balanced, still again: full size');
 });
 
 // A stand-in for a session with the picture-sizing methods only.
 function standIn(quality) {
-  const s = { quality, viewEdge: null, governor: new ResolutionGovernor(), qpLift: 0, qpLiftFor: null };
+  const s = { quality, viewEdge: null, governor: new ResolutionGovernor({ fps: QUALITY[quality].fps }), motion: new MotionSizer(), qpLift: 0, qpLiftFor: null };
   for (const name of ['wantedEdge', 'captureEdge', 'captureMaxQp', '_preset', '_holdsSize', '_adjustQp']) s[name] = Session.prototype[name].bind(s);
   return s;
 }

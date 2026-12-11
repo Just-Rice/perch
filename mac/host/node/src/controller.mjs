@@ -265,6 +265,9 @@ export class Controller {
           this.active.sendStatus({ displays: this.displays.map(d => ({ ...d })), display: this.active.display });
         }
         break;
+      case 'pace':
+        this.leader?.notePace?.(ev);
+        break;
       case 'capture-started':
         this.capture = {
           display: ev.display, width: ev.width | 0, height: ev.height | 0, fps: ev.fps | 0,

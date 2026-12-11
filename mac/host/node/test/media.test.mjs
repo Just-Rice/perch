@@ -2,7 +2,7 @@
 // pacer, bitrate control and the per-session sender.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { ResolutionGovernor, ladderAtLeast } from '../src/media.mjs';
+import { ResolutionGovernor, ladderAtLeast, MotionSizer } from '../src/media.mjs';
 import { readFileSync } from 'node:fs';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -877,4 +877,27 @@ test('bitrate: a still screen moving again is not cut by the estimate the trickl
   clock.tick(1100);
   b.onRemb(1_000_000);
   assert.ok(b.target < held, `followed once loss backs it up: ${held} → ${b.target}`);
+});
+
+test('Balanced: full size while still or while the link keeps up; the link\'s size only while moving faster than it carries', () => {
+  const m = new MotionSizer();
+  const half = (pictures, dropped = 0) => ({ ms: 500, pictures, dropped });
+  // A pointer moving over still text: 30 new pictures a second, none dropped. Full size, even on a tight link.
+  assert.equal(m.update(half(15), { tight: true }), false);
+  assert.equal(m.shrunk, false);
+  // Scrolling on a tight link: the encoder drops a fifth of the pictures. The link's size at once.
+  assert.equal(m.update(half(30, 6), { tight: true }), true);
+  assert.equal(m.shrunk, true);
+  // Still moving at the smaller size: stays there.
+  assert.equal(m.update(half(30), { tight: true }), false);
+  // Half a second still is not enough (a pause between scrolls)...
+  assert.equal(m.update(half(0), { tight: true }), false);
+  assert.equal(m.shrunk, true);
+  // ...a second is: full size again, while the link is idle.
+  assert.equal(m.update(half(1), { tight: true }), true);
+  assert.equal(m.shrunk, false);
+  // Dropping on a link with room for the full size: nothing to gain from a smaller picture.
+  assert.equal(m.update(half(30, 10), { tight: false }), false);
+  // The computer's own queue dropping counts as the link not keeping up.
+  assert.equal(m.update(half(30), { tight: true, dropping: true }), true);
 });

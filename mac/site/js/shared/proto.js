@@ -42,18 +42,21 @@ export const AUTH_TIMEOUT_MS = 120 * 1000;
 // Video quality presets: longest edge in pixels, frames per second, starting and ceiling bitrate. On a good link all
 // three look their best; what tells them apart is what gives way first when the link is tight:
 //   smooth    motion: always 60 frames a second, and the picture gets smaller (and softer) before it gets choppy;
-//   balanced  both: 60 frames a second while the link has room for them, a smaller picture only when it's tight;
+//   balanced  both: Sharp's full size while the screen is still, Smooth's 60 frames a second while it moves (smaller only
+//             while it moves faster than the link can carry at full size);
 //   sharp     detail: full size and crisp text (the encoder may not go coarser than quantiser maxQp: 51 is H.264's
 //             coarsest, a smeared picture; around 30 small text stays crisp), and fewer frames a second rather than
 //             a blurry or smaller picture.
 // fps is where a preset starts (it starts at maxFps instead when its starting bitrate already has room for that) and
 // maxFps where it may step up to when the link has room. holdSize keeps the picture's size whatever the link does.
+// adaptive (Balanced): Sharp's full size while the screen is still, and Smooth's 60 frames a second at the size the
+// link carries only while it moves faster than the link can carry at full size (host/node/src/media.mjs, MotionSizer).
 // `fast` is the name Smooth had when it was a separate 60-frames-a-second preset: still understood, so a saved
 // setting or an older viewer asking for it gets Smooth. A computer without "fps60" in its caps ignores 60.
 const SMOOTH = { maxEdge: 1920, fps: 60, maxFps: 60, kbps: 4000, maxKbps: 12000 };
 export const QUALITY = {
   smooth:   SMOOTH,
-  balanced: { maxEdge: 2560, fps: 30, maxFps: 60, kbps: 6000, maxKbps: 20000 },
+  balanced: { maxEdge: 2880, fps: 60, maxFps: 60, kbps: 6000, maxKbps: 20000, adaptive: true },
   sharp:    { maxEdge: 2880, fps: 30, maxFps: 60, kbps: 10000, maxKbps: 30000, holdSize: true, maxQp: 30 },
   fast:     SMOOTH,
 };

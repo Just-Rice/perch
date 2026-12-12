@@ -16,7 +16,8 @@ import { fileURLToPath } from 'node:url';
 import { CHROME } from '../../tests/e2e/cdp.mjs';
 
 const IMG = join(dirname(fileURLToPath(import.meta.url)), '../../site/img');
-const TEAL = '#137a69', WHITE = '#fff', BEAK = '#ffd38a';
+// Night blue, the viewer's own dark colour, so the icon and the app it opens look like one thing.
+const NIGHT = '#111a2e', WHITE = '#fff', BEAK = '#ffd38a';
 
 // The bird on a screen, in a 100×100 box.
 const GLYPH = `<g transform="translate(0 -2.5)">
@@ -25,13 +26,13 @@ const GLYPH = `<g transform="translate(0 -2.5)">
   <ellipse cx="58" cy="36" rx="13" ry="9" fill="${WHITE}"/>
   <circle cx="68" cy="27" r="7" fill="${WHITE}"/>
   <path d="M74 26l7 2.5-7 2.5z" fill="${BEAK}"/>
-  <circle cx="70" cy="25.5" r="1.6" fill="${TEAL}"/>
+  <circle cx="70" cy="25.5" r="1.6" fill="${NIGHT}"/>
 </g>`;
 
 const svg = ({ round = false, inset = 1 } = {}) => {
   const pad = (1 - inset) * 50;
   return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100">
-<rect width="100" height="100"${round ? ' rx="23"' : ''} fill="${TEAL}"/>
+<rect width="100" height="100"${round ? ' rx="23"' : ''} fill="${NIGHT}"/>
 <g transform="translate(${pad} ${pad}) scale(${inset})">${GLYPH}</g>
 </svg>
 `;

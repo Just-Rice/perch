@@ -14,14 +14,14 @@
 // 10-minute cache has run out, which for a page opened now and then it nearly always has (December 2026).
 const PAGES = {
   'connect.html': {
-    'version': '66937b69fa65e442',
+    'version': 'fa4120a33d54ceb6',
     'files': {
-      'img/icon.svg': '03f7fe5be9e9f1ae',
+      'img/icon.svg': 'a71acb246046a0c0',
       'app.webmanifest': 'f8b17fcbc6716eab',
-      'img/touch-v2-180.png': 'a83a59e69f5d2b12',
-      'img/touch-v2-167.png': '2a9e0f70510d57ff',
-      'img/touch-v2-152.png': '0de51077b3c9c06d',
-      'img/touch-v2-120.png': '4a0682ae8090c88c',
+      'img/touch-v2-180.png': '26e7c6f7cae5b155',
+      'img/touch-v2-167.png': 'd36ad419fca42898',
+      'img/touch-v2-152.png': '59e9217cfa9a9c48',
+      'img/touch-v2-120.png': 'eb4091137bcf657e',
       'js/connect.js': 'b53b04c02fef0253',
       'js/ui/app.js': 'bff5fa683a5e58f4',
       'js/ui/env.js': '6c2f10188ff7ec04',

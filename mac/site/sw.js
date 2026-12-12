@@ -74,13 +74,13 @@ const PAGES = {
     }
   },
   'windows/connect.html': {
-    'version': 'ca648d4422dd00e9',
+    'version': '041127a7b6aff438',
     'files': {
       'windows/img/icon.svg': '4b5e1119b2797e1a',
       'windows/app.webmanifest': '8d76459d144faf50',
       'windows/img/apple-touch-icon.png': '0b462695cbc92f58',
       'windows/js/connect.js': '6eb45117cf16950d',
-      'windows/js/ui/app.js': '5aec76f467d0bba9',
+      'windows/js/ui/app.js': 'a0a6c44e7204f266',
       'windows/js/ui/env.js': 'e7a45207aba6d25e',
       'windows/js/ui/macs.js': 'e71731168e9c2759',
       'windows/js/ui/prefs.js': '6d094e2192ea2d2f',

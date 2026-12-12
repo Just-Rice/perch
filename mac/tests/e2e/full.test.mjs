@@ -212,6 +212,48 @@ test('backup sign-in: Mac name and password (checked by OPAQUE), then the code',
   assert.equal((await app.call('state')).session?.route, 'backup');
 });
 
+// A Chromebook signed in with the backup password, whose Wi-Fi blinks: the connection comes back by itself with the
+// same password (held in the page's memory, never stored), as a passkey's does, not the form to type it in again.
+// Real drops (host.log, December 2026): 10 s to 1.5 min to the picture again by the form; a passkey's 7–9 s.
+test('a dropped backup sign-in comes back by itself, without the password typed again', async (t) => {
+  const { macName } = await app.call('state'); // backup set up in the test before this one
+  await app.call('updateSettings', { codeWithBackup: false });
+  try {
+    const page = await openPage(stack, `${stack.base}connect.html?${testParams()}`, { name: 'backup-drop' });
+    await page.waitScreen('home');
+    await page.click('#btnBackup');
+    await page.waitScreen('backup');
+    await page.eval(`document.getElementById('macName').value = ''`);
+    await page.click('#macName');
+    await page.type(macName);
+    await page.click('#password');
+    await page.type('amber-otter-quietly-sings-loud');
+    await page.click('#btnBackupGo');
+    await assertPlaying(page);
+    assert.equal(await page.eval(`document.getElementById('password').value`), '', 'the form keeps no password');
+    const first = (await app.call('state')).session?.since;
+    const t0 = Date.now();
+    await page.eval(`window.__perch.conn._shutdown({ kind: 'lost' })`);
+    await page.waitFor(`!document.getElementById('ended').hidden`, { what: 'the ended card' });
+    assert.match(await page.text('#endedAutoText'), /Reconnecting by itself/);
+    await page.waitFor(`!document.getElementById('viewer').hidden && document.getElementById('ended').hidden`,
+      { what: 'connected again', timeoutMs: 20000 });
+    await assertPlaying(page);
+    const ms = Date.now() - t0;
+    t.diagnostic(`backup sign-in dropped: picture back by itself after ${ms} ms (before: the form)`);
+    const st = await app.call('state');
+    assert.equal(st.session?.route, 'backup');
+    assert.ok(first && st.session?.since > first, 'a new sign-in');
+    assert.equal(await page.screen(), 'viewer', 'never the password form');
+    assert.ok(ms < 10000, `${ms} ms`);
+    await page.click('#tbBye');
+    await app.waitFor(async () => !(await app.call('state')).session, { what: 'session over' });
+    assert.deepEqual(page.problems(), []);
+  } finally {
+    await app.call('updateSettings', { codeWithBackup: true });
+  }
+});
+
 test('a Chromebook: a pairing link offers the backup sign-in, with the Mac\u2019s name filled in; opening Perch goes straight there', async () => {
   // (The backup password was set by the test before.) ?device=chromebook stands in for the browser saying it has no
   // easy passkey of its own.

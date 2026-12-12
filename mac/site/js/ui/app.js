@@ -339,9 +339,13 @@ async function runSession(app, target) {
       ? ready.relay : undefined;
     if (saved) saved = app.macs.update(saved.hostId, { name, lastUsed: Date.now(), relay }) || saved;
     if (route === 'backup') app.prefs.set('backupRelay', relay ? { name: target.macName, relay } : null);
-    // What "Reconnect" does later: a paired or known Mac signs in with its passkey; backup asks for the password again.
+    // What "Reconnect" does later: a paired or known Mac signs in with its passkey; backup signs in with the same
+    // password again. That is held in this page's memory only (never stored), for as long as this viewer lasts, so a
+    // dropped connection comes back by itself as a passkey's does: on a Chromebook (backup sign-in) a drop otherwise
+    // meant the form, and 10 s to 1.5 min before the picture was back (host.log, December 2026; a passkey's: 7–9 s).
     const again = route === 'guest' ? { route: 'guest', guest: target.guest }
-      : saved ? { route: 'passkey', mac: saved } : { route: 'backup-form', macName: target.macName };
+      : saved ? { route: 'passkey', mac: saved }
+      : { route: 'backup-form', macName: target.macName, ...(route === 'backup' && target.password ? { password: target.password } : {}) };
     startViewer(app, conn, hi, ready, again);
   } catch (e) {
     if (app.conn !== conn) return;
@@ -481,7 +485,12 @@ function whenOnline(fn) {
 }
 
 function retry(app, target) {
-  if (target.route === 'backup' || target.route === 'backup-form') return showBackup(app, { name: target.macName });
+  if (target.route === 'backup' || target.route === 'backup-form') {
+    if (target.password && target.macName) {
+      return runSession(app, { route: 'backup', macName: target.macName, password: target.password, autoRetries: target.autoRetries });
+    }
+    return showBackup(app, { name: target.macName });
+  }
   if (target.route === 'passkey') {
     // Use the freshest copy (the name may have arrived since).
     const mac = app.macs.get(target.mac.hostId) || target.mac;
@@ -522,9 +531,10 @@ function startViewer(app, conn, hi, ready, again) {
     const updating = viewer.updating && (err.kind === 'lost' || (err.kind === 'bye' && err.reason === 'quit'));
     const m = updating ? updatingMessage(viewer.updating) : messageFor(err, again.route);
     const canReconnect = m.action !== 'home' && !(err.kind === 'bye' && err.reason === 'removed');
-    // Only a dropped connection comes back by itself: not one the Mac ended on purpose, and not a backup sign-in,
-    // which needs the password typed again.
-    const auto = canReconnect && (err.kind === 'lost' || updating) && again.route !== 'backup-form' && app.prefs.get('autoReconnect');
+    // Only a dropped connection comes back by itself: not one the Mac ended on purpose, and not a backup sign-in
+    // whose password this page no longer has.
+    const auto = canReconnect && (err.kind === 'lost' || updating) && (again.route !== 'backup-form' || !!again.password) &&
+      app.prefs.get('autoReconnect');
     viewer.ended(m, { canReconnect, auto, onAuto: () => retry(app, { ...again, autoRetries: AUTO_RETRY_MS.length }) });
   };
   viewer.mount();

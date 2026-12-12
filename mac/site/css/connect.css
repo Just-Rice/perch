@@ -128,9 +128,16 @@ input:focus-visible { outline: 3px solid var(--accent); outline-offset: 1px; }
 .tb-name { overflow: hidden; text-overflow: ellipsis; }
 /* On a phone the buttons take the room and the name gives way (down to its dot): the bar never scrolls sideways. */
 .tb-mac, .tb-name { min-width: 0; }
-.dot { flex: none; width: 10px; height: 10px; border-radius: 50%; background: #4ade80; box-shadow: 0 0 0 3px rgba(74, 222, 128, .2); }
-.dot.fair { background: #f5b84a; box-shadow: 0 0 0 3px rgba(245, 184, 74, .2); }
-.dot.poor { background: #ff6b5b; box-shadow: 0 0 0 3px rgba(255, 107, 91, .2); }
+/* The bird beside the Mac's name is the connection: green when it's good, yellow when it's slow, red when it's poor. */
+.dot { flex: none; display: inline-flex; width: 30px; height: 17px; color: #4ade80; transition: color .4s; }
+.dot svg { width: 100%; height: 100%; fill: currentColor; filter: drop-shadow(0 0 4px rgba(74, 222, 128, .35)); }
+.dot .beak { fill: #fff3df; }
+.dot .eye { fill: #0a0f1c; }
+.dot.fair { color: #facc15; }
+.dot.fair svg { filter: drop-shadow(0 0 4px rgba(250, 204, 21, .35)); }
+.dot.poor { color: #ff5b4d; }
+.dot.poor svg { filter: drop-shadow(0 0 4px rgba(255, 91, 77, .4)); }
+@media (prefers-reduced-motion: reduce) { .dot { transition: none; } }
 .tb-btn {
   flex: none; display: inline-grid; place-items: center; width: 44px; height: 44px; border: 0; border-radius: 10px;
   background: transparent; color: inherit; cursor: pointer; font: inherit;

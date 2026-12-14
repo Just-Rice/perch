@@ -14,7 +14,7 @@
 // 10-minute cache has run out, which for a page opened now and then it nearly always has (December 2026).
 const PAGES = {
   'connect.html': {
-    'version': '0aee73ebd7b22a6a',
+    'version': '9d8aa86a6f92b590',
     'files': {
       'img/icon.svg': 'a71acb246046a0c0',
       'app.webmanifest': '7a84993c0c03bd14',
@@ -26,7 +26,7 @@ const PAGES = {
       'js/ui/app.js': 'bff5fa683a5e58f4',
       'js/ui/env.js': '6c2f10188ff7ec04',
       'js/ui/macs.js': 'f72a3ad2a4dbbcc9',
-      'js/ui/prefs.js': '7aa18f2dd9cd305e',
+      'js/ui/prefs.js': '3e659acd84cbe339',
       'js/ui/device.js': 'a12f18f9118a8f74',
       'js/ui/pairlink.js': '96c396551c7b1374',
       'js/ui/connection.js': '567cacb9fca216a8',
@@ -55,14 +55,16 @@ const PAGES = {
       'js/shared/crypto.js': 'bdd38da62623e647',
       'js/shared/product.js': '31d36a0ec00a5e2d',
       'css/perch.css': '49922b95b60a6021',
-      'css/connect.css': '2dfa2fe3b845cd33',
+      'css/connect.css': 'be16a772a3540941',
       'css/platform.css': 'a81024046cd583f3',
       'js/platform.js': '0c5a35b6260841e4',
-      'js/viewer/viewer.js': 'e74d383acb170e2c',
-      'js/viewer/pointer.js': 'e1cb81d485e943f2',
+      'js/viewer/viewer.js': 'a4a12c98bbfedf45',
+      'js/viewer/pointer.js': 'e75c97b9a27988cc',
       'js/viewer/keyboard.js': '61fe5d8b72403dd5',
       'js/viewer/banners.js': '42f614e439e7d757',
-      'js/viewer/actions.js': 'd1eba74059bdb2e2',
+      'js/viewer/actions.js': '4fabae5bf61c70a8',
+      'js/viewer/bindings.js': 'db56a0c06723422d',
+      'js/viewer/controls-editor.js': 'd5a60ba2e540d93e',
       'js/viewer/stats.js': 'ae2d9e5935621ccf',
       'js/viewer/coords.js': '4c2aadbad932c463',
       'js/viewer/away.js': '597703f28a3601c6',
@@ -72,7 +74,7 @@ const PAGES = {
       'js/viewer/keys.js': '9cbad713c2cfcc0d',
       'js/viewer/shortcuts.js': '923f8413f0b06210',
       'js/viewer/wheel.js': 'f07de8581b23a5d1',
-      'js/viewer/touch.js': '15c1add990747463',
+      'js/viewer/touch.js': 'd67ae578199cd091',
       'js/viewer/clicks.js': 'fd48e60b52579f9b',
       'js/shared/route.js': '3c44d5404f203e38'
     }

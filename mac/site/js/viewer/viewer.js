@@ -6,7 +6,9 @@
 import { PointerInput } from './pointer.js';
 import { KeyboardInput } from './keyboard.js';
 import { Banners } from './banners.js';
-import { searchActions, matches, ACTIONS, TILES } from './actions.js';
+import { searchActions, matches, ACTIONS, tilesOf, BAR_BUTTONS, barHideOf } from './actions.js';
+import { GESTURES, MOUSE_BUTTONS, bindingOf, clicksFor, comboOf, hotkeysOf } from './bindings.js';
+import { ControlsEditor } from './controls-editor.js';
 import { readStats, summarize, linkQuality, QUALITY_WORDS, statsLines, selectedRoute, seenReport } from './stats.js';
 import { IDENTITY, isZoomed, viewTransform, clampView, SHAPES, CENTER, shownScale } from './coords.js';
 import { LINK_HINT_MS, linkHint, rememberView } from './lastview.js';
@@ -109,6 +111,8 @@ export class Viewer {
       onEdge: (p, push, locked) => this._edge(p, push, locked),
       claimDown: e => this._captureByClick(e),
       scrollSpeed: () => this.prefs.get('scrollSpeed'),
+      onGesture: a => this._gesture(a),
+      onButton: e => this._mouseButton(e),
     });
     this.keys = new KeyboardInput({
       surface: this.surface, softkbd: this.$('softkbd'), keysBar: this.$('keysBar'), session,
@@ -137,6 +141,9 @@ export class Viewer {
     this.keys.attach();
     this._wireKeyboardButton();
     this._wireDock();
+    this.controls = new ControlsEditor(this);
+    this.controls.wire();
+    this._applyBar();
     this._wireKeysBar();
     this._wireRemap();
     this._wirePlacement();
@@ -1537,6 +1544,70 @@ export class Viewer {
     else this.$(a.target).click();
   }
 
+  // --- Settings > Controls: gestures, a mouse's extra buttons and Perch's own shortcuts do what was chosen ---
+
+  // A gesture touch.js named: false lets it do what it does (its default), true when something else was done
+  // instead, or the clicks to make instead.
+  _gesture(a) {
+    const g = GESTURES.find(x => x.id === a.g);
+    if (!g) return false;
+    const to = bindingOf(GESTURES, this.prefs.get('gestures'), g.id);
+    if (to === g.def) return false;
+    if (to.startsWith('click:')) return this.inputAllowed ? clicksFor(to, a.x, a.y) : true;
+    this._runBinding(to);
+    return true;
+  }
+
+  // The middle, back or forward button: true when it does something other than press itself on the Mac.
+  _mouseButton(e) {
+    const btn = MOUSE_BUTTONS.find(x => x.button === e.button);
+    if (!btn) return false;
+    const to = bindingOf(MOUSE_BUTTONS, this.prefs.get('mouseButtons'), btn.id);
+    if (to === 'click:middle' && e.button === 1) return false;
+    if (to.startsWith('click:')) {
+      if (this.inputAllowed) this.pointer._run(clicksFor(to, e.clientX, e.clientY));
+      return true;
+    }
+    this._runBinding(to);
+    return true;
+  }
+
+  // Do what a binding names (viewer/bindings.js).
+  _runBinding(to) {
+    if (!to || to === 'none' || this.over) return;
+    const [kind, id] = to.split(':');
+    if (kind === 'view') this.setView(IDENTITY);
+    else if (kind === 'swipe') this._swipe(id === 'next' ? 1 : -1, 'touch');
+    else if (kind === 'mac') { if (this.inputAllowed) this._pressId(id); }
+    else if (kind === 'act' && id === 'toolbar') {
+      this._showToolbar();
+      (this.phone ? this.$('birdFab') : this.$('tbQuality')).focus();
+    } else if (kind === 'act' && id === 'search') {
+      this._toggleMenu(true, { search: true });
+    } else if (kind === 'act') {
+      const a = ACTIONS.find(x => x.id === id);
+      if (a && this._actionAvailable(a)) this._runAction(a);
+    }
+  }
+
+  // The toolbar without the buttons taken off it.
+  _applyBar() {
+    const hidden = barHideOf(this.prefs.get('barHide'));
+    for (const [id] of BAR_BUTTONS) this.$(id)?.classList.toggle('user-hidden', hidden.includes(id));
+    this.$('tbVolumeWrap').classList.toggle('user-hidden', hidden.includes('tbSound'));
+  }
+
+  // Something in Settings > Controls changed (k, or 'all' after a setup was pasted or everything put back).
+  _controlsChanged(k) {
+    if (k === 'barHide' || k === 'all') { this._applyBar(); this._placeToolbar(); }
+    if (k === 'all') {
+      this._renderKeys();
+      this._setRemap(this.prefs.get('keyRemap'));
+      this.$('optSwap').checked = !!this.prefs.get('swapCtrlCmd');
+      for (const [id, key] of [['optSwipe', 'swipe'], ['optPadSwipe', 'padSwipe']]) this.$(id).value = this.prefs.get(key);
+    }
+  }
+
   // --- the phone's dock: the bird button (and the keyboard button under it) in place of the bar ---
 
   // A phone, held either way, that has a person in control: the dock, unless they chose the bar in Settings.
@@ -1648,7 +1719,7 @@ export class Viewer {
       b.addEventListener('click', () => this._runAction(a));
       return b;
     };
-    const tiles = TILES.map(id => byId[id]).filter(a => a && this._actionAvailable(a)).map(a => tile(a));
+    const tiles = tilesOf(this.prefs.get('tiles')).map(id => byId[id]).filter(a => a && this._actionAvailable(a)).map(a => tile(a));
     // The picture's quality first, as three buttons side by side: changing it leaves the sheet open, to see the choice.
     const quality = document.createElement('div');
     quality.className = 'panel-quality';
@@ -2288,17 +2359,15 @@ export class Viewer {
       }
       this.lastEsc = e.timeStamp;
     }
-    if (e.ctrlKey && e.altKey && e.shiftKey && e.code === 'KeyS' && !this.guest) {
-      e.preventDefault();
-      e.stopImmediatePropagation();
-      this._toggleMenu(true, { search: true });
-      return;
-    }
-    if (!(e.ctrlKey && e.altKey && e.shiftKey && e.code === 'KeyT')) return;
+    // Perch's own shortcuts (Settings > Controls; Ctrl+Alt+Shift+T and +S until changed). Not while one is being
+    // recorded there.
+    if (this.hotkeyListen) return;
+    const combo = comboOf(e);
+    const h = combo && hotkeysOf(this.prefs.get('hotkeys')).find(x => x.combo === combo);
+    if (!h || (this.guest && h.to !== 'act:toolbar')) return;
     e.preventDefault();
     e.stopImmediatePropagation();
-    this._showToolbar();
-    this.$('tbQuality').focus();
+    if (!e.repeat) this._runBinding(h.to);
   }
 
   _activity(e) {

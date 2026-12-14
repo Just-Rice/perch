@@ -23,14 +23,33 @@ export const ACTIONS = [
   { id: 'copy', label: 'Copy the Mac’s clipboard to this device', short: 'Copy', words: 'clipboard text get', target: 'optCopy' },
   { id: 'mic', label: 'Talk through your Mac', short: 'Talk', words: 'microphone voice speak call', target: 'optMic' },
   { id: 'forceQuit', label: 'Force Quit an app', short: 'Force Quit', words: 'frozen stuck hung not responding kill close app', target: 'optForceQuit' },
-  { id: 'remap', label: 'Remap keys', words: 'keyboard ctrl command swap change key', target: 'optRemap' },
-  { id: 'editKeys', label: 'Choose the keys bar’s keys', words: 'shortcuts buttons add own', target: 'optEditKeys' },
+  { id: 'controls', short: 'Controls', label: 'Controls: gestures, mouse buttons, shortcuts and bars', words: 'remap customise customize change gesture swipe long press tap button shortcut hotkey toolbar tiles setup', target: 'optControls' },
+  { id: 'settings', label: 'Open Settings', words: 'preferences options menu more', target: 'tbMore' },
+  { id: 'search', short: 'Search', label: 'Search actions and settings', words: 'find what', target: 'tbSearch' },
+  { id: 'remap', short: 'Remap keys', label: 'Remap keys', words: 'keyboard ctrl command swap change key', target: 'optRemap' },
+  { id: 'editKeys', short: 'Keys bar', label: 'Choose the keys bar’s keys', words: 'shortcuts buttons add own', target: 'optEditKeys' },
   { id: 'hideBar', label: 'Hide the toolbar', words: 'bar tuck away', target: 'tbHide' },
   { id: 'disconnect', label: 'Disconnect', words: 'leave quit end bye exit stop close session', target: 'tbBye' },
 ];
 
 // The phone's sheet: big buttons for the everyday things, in this order (those not available here are left out).
 export const TILES = ['keys', 'sound', 'paste', 'zoom', 'refresh', 'displays', 'fullscreen', 'stats', 'copy', 'mic', 'forceQuit'];
+// …and what else can be put there (Settings > Controls > Bars).
+export const TILE_CHOICES = [...TILES, 'controls', 'editKeys', 'remap', 'search'];
+
+// The sheet's buttons as chosen (ids, in order), or the usual ones. Unknown or repeated ids are dropped.
+export function tilesOf(v) {
+  if (!Array.isArray(v)) return [...TILES];
+  return [...new Set(v.filter(id => TILE_CHOICES.includes(id)))];
+}
+
+// The toolbar's buttons that can be taken off it (Settings > Controls > Bars), by element id. Settings and Disconnect
+// always stay, so everything is still within reach.
+export const BAR_BUTTONS = [
+  ['tbKeyboard', 'Keyboard'], ['tbKeys', 'Special keys'], ['tbSound', 'Sound'], ['tbFull', 'Full screen'],
+  ['tbCapture', 'Capture the mouse'], ['tbStats', 'Connection details'], ['tbHide', 'Hide the bar'], ['tbSearch', 'Search'],
+];
+export const barHideOf = v => (Array.isArray(v) ? [...new Set(v.filter(id => BAR_BUTTONS.some(([b]) => b === id)))] : []);
 
 const words = s => String(s).toLowerCase().normalize('NFKD').replace(/[̀-ͯ]/g, '').split(/[^a-z0-9]+/).filter(Boolean);
 

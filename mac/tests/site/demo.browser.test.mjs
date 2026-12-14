@@ -1455,3 +1455,98 @@ test('A tablet keeps the bar, and a computer never sees the dock', async () => {
     await page.close();
   }
 });
+
+test('Controls on a phone: a two-finger tap made a right click, the sheet’s buttons chosen, and the setup copied and pasted back', async () => {
+  const page = await openPage(stack, demoUrl({ log: '0' }), { view: PHONE, ua: UA.iphone, name: 'controls-phone' });
+  await ready(page);
+  await directTouch(page);
+  await page.eval(`window.__perch.viewer._toggleMenu(true)`);
+  await page.eval(`document.getElementById('optControls').click()`);
+  await page.waitFor(`!document.getElementById('controlsEditor').hidden`, { what: 'the Controls editor' });
+  assert.equal(await page.eval(`document.getElementById('ceTabTouch').getAttribute('aria-selected')`), 'true', 'a phone starts on Touch');
+  assert.equal(await page.eval(`document.getElementById('ceTabMouse').hidden`), true, 'no mouse tab on a phone');
+  // Two-finger tap → right click.
+  await page.eval(`(() => { const s = document.querySelector('#ceGestures [data-id="twoTap"] select'); s.value = 'click:right'; s.dispatchEvent(new Event('change')); })()`);
+  assert.match(await page.text('#ceGestures [data-id="twoTap"]'), /also on: Long press/, 'says long press does that too');
+  await page.shot('viewer-controls-phone');
+  await page.click('#controlsDone');
+  let n = await count(page);
+  await page.touch('touchStart', [{ x: 150, y: 400, id: 0 }, { x: 230, y: 400, id: 1 }]);
+  await sleep(40);
+  await page.touch('touchEnd', []);
+  await page.waitFor(`window.__perch.demoMessages.slice(${n}).some(m => m.t === 'b' && m.b === 2)`, { what: 'a right click from two fingers' });
+
+  // The sheet: Paste taken off, Controls added and moved to the front.
+  await page.eval(`window.__perch.viewer.controls.open('ceTabBars')`);
+  await page.eval(`(() => { const b = document.querySelector('#ceTiles [data-id="paste"] input'); b.checked = false; b.dispatchEvent(new Event('change')); })()`);
+  await page.eval(`(() => { const b = document.querySelector('#ceTiles [data-id="controls"] input'); b.checked = true; b.dispatchEvent(new Event('change')); })()`);
+  for (let i = 0; i < 20 && !(await page.eval(`document.querySelector('#ceTiles [data-id="controls"] .ce-move[data-d="-1"]').disabled`)); i++) {
+    await page.eval(`document.querySelector('#ceTiles [data-id="controls"] .ce-move[data-d="-1"]').click()`);
+  }
+  await page.click('#controlsDone');
+  await page.eval(`window.__perch.viewer._toggleMenu(true)`);
+  const tiles = await page.eval(`[...document.querySelectorAll('#panelTiles .panel-tile')].map(b => b.dataset.action)`);
+  assert.equal(tiles[0], 'controls');
+  assert.ok(!tiles.includes('paste'), `tiles: ${tiles}`);
+  await page.eval(`window.__perch.viewer._toggleMenu(false)`);
+
+  // Copy the setup, put everything back, then paste it: the two-finger right click and the sheet come back.
+  await page.eval(`window.__perch.viewer.controls.open('ceTabShare')`);
+  const code = await page.eval(`document.getElementById('ceCode').value`);
+  assert.match(code, /^perch-controls-1:/);
+  await page.eval(`document.getElementById('ceResetAll').click()`);
+  assert.deepEqual(await page.eval(`window.__perch.viewer.prefs.get('gestures')`), {});
+  await page.eval(`(() => { const t = document.getElementById('ceImport'); t.value = ${JSON.stringify('from my iPad: ')} + ${JSON.stringify(code)}; document.getElementById('ceApply').click(); })()`);
+  assert.match(await page.text('#ceShareMsg'), /now uses that setup/);
+  assert.deepEqual(await page.eval(`window.__perch.viewer.prefs.get('gestures')`), { twoTap: 'click:right' });
+  assert.equal((await page.eval(`window.__perch.viewer.prefs.get('tiles')`))[0], 'controls');
+  // Leave this browser as it was for the tests after.
+  await page.eval(`document.getElementById('ceResetAll').click()`);
+  await page.eval(`window.__perch.viewer.controls.close()`);
+  assert.deepEqual(page.problems(), []);
+  await page.close();
+});
+
+test('Controls on a computer: a shortcut of my own, the mouse’s back button, and buttons taken off the bar', async () => {
+  const page = await openPage(stack, demoUrl({ log: '0' }), { view: DESKTOP, name: 'controls-desktop' });
+  await ready(page);
+  await page.eval(`window.__perch.viewer.controls.open()`);
+  assert.equal(await page.eval(`document.getElementById('ceTabKeys').getAttribute('aria-selected')`), 'true', 'a computer starts on Keyboard');
+  assert.equal(await page.eval(`document.querySelectorAll('#ceHotkeys .ce-hotkey').length`), 2, 'the usual two');
+  // Add Ctrl+Alt+M by pressing it, and make it Mission Control.
+  await page.click('#ceAddHotkey');
+  await page.key('m', 'KeyM', { modifiers: 1 | 2 });
+  await page.waitFor(`document.querySelectorAll('#ceHotkeys .ce-hotkey').length === 3`, { what: 'the new shortcut' });
+  await page.eval(`(() => { const rows = [...document.querySelectorAll('#ceHotkeys .ce-hotkey')]; const s = rows.at(-1).querySelector('select');
+    s.value = 'mac:missionControl'; s.dispatchEvent(new Event('change')); })()`);
+  // A shortcut with no Ctrl, Alt or Cmd is refused (it would eat typing).
+  await page.click('#ceAddHotkey');
+  await page.key('q', 'KeyQ');
+  assert.match(await page.text('#ceHotkeyNote'), /Ctrl, Alt or Cmd/);
+  await page.key('Escape', 'Escape');
+  // The toolbar without Connection details.
+  await page.eval(`window.__perch.viewer.controls.show('ceTabBars')`);
+  await page.eval(`(() => { const b = [...document.querySelectorAll('#ceBar .ke-item')].find(l => /Connection details/.test(l.textContent)).querySelector('input');
+    b.checked = false; b.dispatchEvent(new Event('change')); })()`);
+  await page.shot('viewer-controls-desktop');
+  await page.click('#controlsDone');
+  assert.equal(await page.eval(`getComputedStyle(document.getElementById('tbStats')).display`), 'none', 'off the bar');
+  // The shortcut presses Mission Control (⌃↑) on the Mac rather than going there itself.
+  await page.eval(`document.getElementById('surface').focus()`);
+  let n = await count(page);
+  await page.key('m', 'KeyM', { modifiers: 1 | 2 });
+  await page.waitFor(`window.__perch.demoMessages.slice(${n}).some(m => m.t === 'k' && m.c === 'ArrowUp')`, { what: 'Mission Control' });
+  assert.ok(!(await messages(page, n)).some(m => m.t === 'k' && m.c === 'KeyM'), 'the M itself stays here');
+  // The mouse's back button: ⌘[ on the Mac (back, in browsers and the Finder).
+  n = await count(page);
+  await page.mouse('mouseMoved', 640, 400);
+  await page.mouse('mousePressed', 640, 400, { button: 'back', buttons: 8, clickCount: 1 });
+  await page.mouse('mouseReleased', 640, 400, { button: 'back', buttons: 0, clickCount: 1 });
+  await page.waitFor(`window.__perch.demoMessages.slice(${n}).some(m => m.t === 'k' && m.c === 'BracketLeft')`, { what: '⌘[' });
+  assert.ok(!(await messages(page, n)).some(m => m.t === 'b'), 'no button press on the Mac');
+  // Leave this browser as it was.
+  await page.eval(`window.__perch.viewer.controls.open('ceTabShare'); document.getElementById('ceResetAll').click(); window.__perch.viewer.controls.close()`);
+  assert.equal(await page.eval(`getComputedStyle(document.getElementById('tbStats')).display`) !== 'none', true);
+  assert.deepEqual(page.problems(), []);
+  await page.close();
+});

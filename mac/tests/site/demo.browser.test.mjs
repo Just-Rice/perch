@@ -913,14 +913,15 @@ test('phone: touchpad mode (on by default) moves the Mac\u2019s pointer by how f
     localStorage.setItem(k, JSON.stringify(p)); setTimeout(() => location.reload(), 0); })()`);
   await sleep(300);
   await ready(page);
-  await page.eval(`window.__perch.viewer._showToolbar()`);
-  await page.click('#tbMore');
+  // A phone has the dock in place of the bar: the bird opens Settings.
+  await page.tap(...Object.values(await page.center('#birdFab')).slice(0, 2));
+  await page.waitFor(`!document.getElementById('moreMenu').hidden`, { what: 'the sheet' });
   assert.equal(await page.eval(`document.getElementById('touchpadWrap').hidden`), false);
   // On by default on a phone (nobody taps a menu item on a Mac's screen that small), without anything chosen.
   assert.equal(await page.eval(`document.getElementById('optTouchpad').checked`), true, 'on by default');
   assert.equal(await page.eval(`JSON.parse(localStorage.getItem('perch.prefs.v1') ?? '{}').touchpad`), undefined);
-  // The bar fits a phone across: no sideways scrolling (the Mac's name gives way), and nor does the menu.
-  assert.deepEqual(await page.eval(`[...document.querySelectorAll('.toolbar, #moreMenu')].map(e => e.scrollWidth - e.clientWidth)`), [0, 0]);
+  // No sideways scrolling in the sheet.
+  assert.equal(await page.eval(`(e => e.scrollWidth - e.clientWidth)(document.getElementById('moreMenu'))`), 0);
   await page.eval(`window.__perch.viewer._toggleMenu(false)`);
   const [sw] = await page.eval(`window.__perch.viewer.pointer.shownSize()`);
   // Wherever the finger is, the Mac's pointer starts from where it was (the middle) and moves by the same amount.
@@ -1024,14 +1025,9 @@ test('phone: taps, double taps, long press, two-finger scroll, pinch zoom, the p
   }
   await page.waitFor(`!document.getElementById('viewer').classList.contains('zoomed')`, { what: 'zoom reset' });
 
-  // The keyboard button focuses the hidden text box; what the phone keyboard types arrives as text. The toolbar has
-  // tucked itself away during the gestures above, so bring it back with its handle first, as a person would.
-  if (!(await page.eval(`document.getElementById('viewer').classList.contains('tb-on')`))) {
-    await page.tap(...Object.values(await page.center('#handle')).slice(0, 2));
-    await page.waitFor(`document.getElementById('viewer').classList.contains('tb-on')`, { what: 'toolbar back' });
-    await sleep(300); // its slide-in
-  }
-  await page.tap(...Object.values(await page.center('#tbKeyboard')).slice(0, 2));
+  // The keyboard button (in the dock, on a phone) focuses the hidden text box; what the phone keyboard types arrives
+  // as text.
+  await page.tap(...Object.values(await page.center('#kbdFab')).slice(0, 2));
   await page.waitFor(`document.activeElement === document.getElementById('softkbd')`, { what: 'soft keyboard focus' });
   n = await count(page);
   await page.type('héllo 👋');
@@ -1046,6 +1042,7 @@ test('phone: taps, double taps, long press, two-finger scroll, pinch zoom, the p
   await page.waitFor(`!document.getElementById('kbdFab').hidden && !document.getElementById('kbdFab').classList.contains('open')`,
     { what: 'keyboard button, closed' });
   assert.equal(await page.eval(`document.getElementById('keysBar').hidden`), true, 'special keys went away with the keyboard');
+  await sleep(300); // the dock settles back down once the keys bar has gone
   await page.tap(...Object.values(await page.center('#kbdFab')).slice(0, 2));
   await page.waitFor(`document.activeElement === document.getElementById('softkbd')`, { what: 'keyboard opened from the button' });
   assert.equal(await page.eval(`document.getElementById('kbdFab').classList.contains('open')`), true);
@@ -1062,6 +1059,7 @@ test('phone: taps, double taps, long press, two-finger scroll, pinch zoom, the p
   await page.setView({ view: PHONE_LANDSCAPE });
   await page.shot('viewer-demo-keysbar-phone-landscape');
   await page.setView({ view: PHONE });
+  await sleep(300); // the dock finds its place on the turned screen
   await page.tap(...Object.values(await page.center('#kbdFab')).slice(0, 2));
   await page.waitFor(`document.activeElement !== document.getElementById('softkbd')`, { what: 'keyboard closed by a second tap' });
   assert.equal(await page.eval(`document.getElementById('keysBar').hidden`), true, 'special keys go away with it');
@@ -1387,4 +1385,73 @@ test('Settings on a phone: a sheet from the bottom, without the keyboard popping
   await page.shot('viewer-demo-settings-phone');
   assert.deepEqual(page.problems(), []);
   await page.close();
+});
+
+test('A phone gets the dock: the bird opens the sheet, its buttons work, and it can be dragged to the other side', async () => {
+  const page = await openPage(stack, demoUrl({ log: '0' }), { view: PHONE, ua: UA.iphone, name: 'dock-phone' });
+  await ready(page);
+  await page.eval(`(() => { const v = window.__perch.viewer; v.prefs.set('dock', 'right'); v.prefs.set('dockY', 1); v._placeToolbar(); })()`);
+  const shown = id => page.eval(`(() => { const el = document.getElementById('${id}'); return !!el && !el.hidden && getComputedStyle(el).display !== 'none' && el.getBoundingClientRect().width > 0; })()`);
+  assert.equal(await shown('toolbar'), false, 'no bar on a phone');
+  assert.equal(await shown('birdFab'), true, 'the bird button instead');
+  assert.equal(await shown('kbdFab'), true, 'with the keyboard button');
+  const bird = await page.center('#birdFab'), kbd = await page.center('#kbdFab');
+  assert.ok(bird.x > 300 && Math.abs(bird.x - kbd.x) < 2 && bird.y < kbd.y, `the bird sits above the keyboard button, at the right: ${JSON.stringify({ bird, kbd })}`);
+
+  // A tap on the bird: the sheet, with the Mac, its connection, the quality and the everyday buttons.
+  await page.tap(bird.x, bird.y);
+  await page.waitFor(`!document.getElementById('moreMenu').hidden`, { what: 'the sheet' });
+  assert.equal(await page.text('#panelMac'), await page.text('#tbName'));
+  assert.equal(await page.text('#panelConnWords'), 'Good connection');
+  const tiles = await page.eval(`[...document.querySelectorAll('#panelTiles .panel-tile')].map(b => b.dataset.action)`);
+  assert.ok(tiles.includes('keys') && tiles.at(-1) === 'disconnect', `tiles: ${tiles}`);
+  assert.ok(!tiles.includes('hideBar') && !tiles.includes('keyboard'));
+  assert.notEqual(await page.eval(`document.activeElement.id`), 'panelSearch', 'no phone keyboard');
+  await page.shot('viewer-dock-sheet-phone');
+  // Sharp, from the sheet: the Mac is told, and the sheet stays open to show it.
+  const from = await count(page);
+  const sharp = await page.center('#panelTiles [data-quality="sharp"]');
+  await page.tap(sharp.x, sharp.y);
+  await page.waitFor(`window.__perch.demoMessages.some(m => m.t === 'quality' && m.preset === 'sharp')`, { what: 'quality sharp' });
+  assert.ok((await messages(page, from)).some(m => m.t === 'quality' && m.preset === 'sharp'));
+  assert.equal(await page.eval(`document.querySelector('#panelTiles [data-quality="sharp"]').getAttribute('aria-pressed')`), 'true');
+  assert.equal(await page.eval(`document.getElementById('moreMenu').hidden`), false);
+  // Keys: the sheet closes and the keys bar comes up.
+  const keys = await page.center('#panelTiles [data-action="keys"]');
+  await page.tap(keys.x, keys.y);
+  await page.waitFor(`document.getElementById('moreMenu').hidden && !document.getElementById('keysBar').hidden`, { what: 'the keys bar' });
+  // The dock moves up clear of the keys bar (on the next frame).
+  await page.waitFor(`document.getElementById('dock').getBoundingClientRect().bottom <= document.getElementById('keysBar').getBoundingClientRect().top + 1`,
+    { what: 'the dock above the keys bar' });
+  await page.eval(`document.getElementById('tbKeys').click()`);
+  await sleep(300); // the dock settles back down once the keys bar has gone
+
+  // Dragged up and across: it stays on the left, higher up, and a drag doesn't open the sheet.
+  const b = await page.center('#birdFab');
+  await page.touch('touchStart', [{ x: b.x, y: b.y }]);
+  for (let i = 1; i <= 8; i++) { await page.touch('touchMove', [{ x: b.x - i * 40, y: b.y - i * 40 }]); await sleep(16); }
+  await page.touch('touchEnd', []);
+  await sleep(200);
+  assert.equal(await page.eval(`document.getElementById('moreMenu').hidden`), true, 'a drag is not a tap');
+  const after = await page.center('#birdFab');
+  assert.ok(after.x < 80 && after.y < b.y - 200, `moved to the left and up: ${JSON.stringify(after)}`);
+  assert.equal(await page.eval(`window.__perch.viewer.prefs.get('dock')`), 'left');
+
+  // The bar instead, chosen in Settings.
+  await page.eval(`(() => { const s = document.getElementById('optDock'); s.value = 'bar'; s.dispatchEvent(new Event('change')); })()`);
+  assert.equal(await shown('birdFab'), false);
+  assert.equal(await shown('toolbar'), true, 'the bar is back');
+  await page.eval(`(() => { const v = window.__perch.viewer; v.prefs.set('dock', 'right'); v.prefs.set('dockY', 1); })()`);
+  assert.deepEqual(page.problems(), []);
+  await page.close();
+});
+
+test('A tablet keeps the bar, and a computer never sees the dock', async () => {
+  for (const [view, ua] of [[{ width: 1024, height: 768, mobile: true }, UA.ipad ?? UA.iphone], [DESKTOP, undefined]]) {
+    const page = await openPage(stack, demoUrl({ log: '0' }), { view, ua });
+    await ready(page);
+    assert.equal(await page.eval(`document.getElementById('birdFab').hidden`), true, `no dock at ${view.width}×${view.height}`);
+    assert.equal(await page.eval(`document.getElementById('dockWrap').hidden`), true);
+    await page.close();
+  }
 });

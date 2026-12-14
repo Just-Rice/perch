@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta name="perch-build" content="fa4120a33d54ceb6">
+<meta name="perch-build" content="0aee73ebd7b22a6a">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
 <!-- connect-src: the public message services (shared/proto.js BROKERS), Worker relays (wss://*.workers.dev, see
      shared/wsrelay.js) and, for tests run on this computer, loopback
@@ -11,7 +11,7 @@
 <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; connect-src 'self' wss://broker.emqx.io:8084 wss://broker.hivemq.com:8884 wss://test.mosquitto.org:8081 wss://public.cloud.shiftr.io wss://*.workers.dev ws://127.0.0.1:* ws://localhost:*; media-src 'self' blob: mediastream:; img-src 'self' data: blob:; style-src 'self'; base-uri 'none'; form-action 'none'; object-src 'none'">
 <meta name="referrer" content="no-referrer">
 <meta name="color-scheme" content="light dark">
-<meta name="theme-color" content="#0d1015">
+<meta name="theme-color" content="#0a0f1c">
 <meta name="description" content="Connect to your Mac with Perch: sign in with your passkey and a 6-digit code.">
 <title>Perch: connect to your Mac</title>
 <link rel="icon" href="img/icon.svg" type="image/svg+xml">
@@ -283,11 +283,14 @@
   <div id="moreMenu" class="menu set-panel" role="dialog" aria-modal="false" aria-labelledby="panelTitle" hidden>
     <div class="panel-head"><h2 id="panelTitle">Settings</h2>
       <button type="button" id="panelClose" class="tb-btn" data-icon="close" aria-label="Close settings"></button></div>
+    <p id="panelConn" class="panel-conn good" hidden><span class="panel-conn-bird" aria-hidden="true"><svg viewBox="10 22 88 50" aria-hidden="true"><path d="M34 50L12 40l8 20z"/><ellipse cx="56" cy="52" rx="24" ry="17"/><circle cx="74" cy="36" r="12"/><path class="beak" d="M85 34l11 4-11 4z"/><circle class="eye" cx="77" cy="33" r="2.5"/></svg></span>
+      <span><b id="panelMac">your Mac</b><span id="panelConnWords">Good connection</span></span></p>
     <label class="panel-search"><span class="panel-search-icon" data-icon="search" aria-hidden="true"></span>
       <input type="search" id="panelSearch" placeholder="What do you want to do?" aria-label="Search actions and settings"
         autocomplete="off" autocapitalize="off" spellcheck="false" enterkeyhint="go"></label>
     <div id="panelResults" class="panel-results" role="group" aria-label="Actions" hidden></div>
     <p id="panelNone" class="fine" role="status" hidden>Nothing called that. Try “keyboard”, “sound” or “display”.</p>
+    <div id="panelTiles" class="panel-tiles" role="group" aria-label="Quick actions" hidden></div>
     <nav id="panelNav" class="panel-nav" aria-label="Settings sections"></nav>
     <p class="menu-head" id="headPicture">Picture</p>
     <label class="tb-select" id="windowWrap" hidden>
@@ -358,6 +361,14 @@
     <button type="button" id="optCopy" class="btn small" data-icon="copy" hidden>Copy the Mac's clipboard to this device</button>
     <button type="button" id="optMic" class="btn small" data-icon="mic" aria-pressed="false" hidden>Talk through your Mac</button>
     <p class="menu-head">Toolbar</p>
+    <label class="tb-select" id="dockWrap" hidden>
+      <span>Controls</span>
+      <select id="optDock" title="On this phone: a bird button at the side of the screen, or the bar">
+        <option value="right">Bird button on the right</option>
+        <option value="left">Bird button on the left</option>
+        <option value="bar">The bar, as on a computer</option>
+      </select>
+    </label>
     <label class="tb-select" id="edgeWrap">
       <span>Bar</span>
       <select id="optEdge" title="Which edge the toolbar sits on">
@@ -367,7 +378,7 @@
         <option value="right">On the right</option>
       </select>
     </label>
-    <label class="check"><input type="checkbox" id="optAutoHide"> Hide the bar when I'm not using it</label>
+    <label class="check" id="autoHideWrap"><input type="checkbox" id="optAutoHide"> Hide the bar when I'm not using it</label>
     <p class="menu-head">Connection</p>
     <label class="check" id="autoReconnectWrap"><input type="checkbox" id="optAutoReconnect"> Reconnect by itself if the connection drops</label>
   </div>
@@ -439,11 +450,18 @@
   <!-- Phones and tablets: a keyboard button that is always on screen. The invisible text box lies right on top of it,
        so a tap lands on a real text field, which is what iPhones need before they open their keyboard; tapping it
        again closes the keyboard. What's typed goes to the Mac (viewer/keyboard.js). -->
+  <!-- On a phone the bar gives way to this dock at the side of the screen: the bird (green, yellow or red for the
+       connection) opens the sheet with everything in it, and the keyboard button sits under it. Drag the bird to move
+       both, up or down either side. Elsewhere the dock takes no room of its own (display: contents). -->
+  <div id="dock" class="dock">
+  <button type="button" id="birdFab" class="bird-fab good" aria-label="Perch: good connection. Open the controls"
+    aria-expanded="false" aria-controls="moreMenu" hidden><svg viewBox="10 22 88 50" aria-hidden="true"><path d="M34 50L12 40l8 20z"/><ellipse cx="56" cy="52" rx="24" ry="17"/><circle cx="74" cy="36" r="12"/><path class="beak" d="M85 34l11 4-11 4z"/><circle class="eye" cx="77" cy="33" r="2.5"/></svg></button>
   <div id="kbdFab" class="kbd-fab" hidden>
     <span class="kbd-fab-icon" data-icon="keyboard" aria-hidden="true"></span>
     <span class="kbd-fab-label" id="kbdFabLabel" aria-live="polite"></span>
     <textarea id="softkbd" class="softkbd" aria-label="Type on your Mac" autocapitalize="off" autocomplete="off"
       autocorrect="off" spellcheck="false" enterkeyhint="enter" rows="1"></textarea>
+  </div>
   </div>
 
   <!-- Text to or from the Mac's clipboard, when the browser won't read or write this device's clipboard itself. -->

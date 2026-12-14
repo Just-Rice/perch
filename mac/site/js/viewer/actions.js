@@ -3,30 +3,34 @@
 // picture quality, so the search does exactly what the buttons do. Pure functions only (tested in Node);
 // viewer/viewer.js decides which are available (a control that is hidden, for a guest or on this device, isn't).
 //
-// words: other words people use for it, so "frozen" finds Refresh the picture.
+// words: other words people use for it, so "frozen" finds Refresh the picture. short: its name on a tile in the
+// phone's sheet (glyph: a character to show there instead of the control's icon).
 export const ACTIONS = [
   { id: 'keyboard', label: 'Open or close the keyboard', words: 'type typing soft on screen', target: 'tbKeyboard' },
-  { id: 'keys', label: 'Special keys bar', words: 'command cmd option alt control ctrl shift esc escape tab arrows', target: 'tbKeys' },
+  { id: 'keys', label: 'Special keys bar', short: 'Keys', glyph: '⌘', words: 'command cmd option alt control ctrl shift esc escape tab arrows', target: 'tbKeys' },
   { id: 'smooth', label: 'Picture: Smooth', words: 'quality motion fps frames fluid fast video', quality: 'smooth' },
   { id: 'balanced', label: 'Picture: Balanced', words: 'quality auto default', quality: 'balanced' },
   { id: 'sharp', label: 'Picture: Sharp', words: 'quality detail crisp text clear resolution', quality: 'sharp' },
-  { id: 'sound', label: 'Sound on or off', words: 'mute unmute audio volume', target: 'tbSound' },
-  { id: 'fullscreen', label: 'Full screen', words: 'whole screen maximise maximize', target: 'tbFull' },
+  { id: 'sound', label: 'Sound on or off', short: 'Sound', words: 'mute unmute audio volume', target: 'tbSound' },
+  { id: 'fullscreen', label: 'Full screen', short: 'Full screen', words: 'whole screen maximise maximize', target: 'tbFull' },
   { id: 'capture', label: 'Capture the mouse', words: 'pointer lock game mouse', target: 'tbCapture' },
-  { id: 'stats', label: 'Connection details', words: 'stats ping latency delay speed network bitrate', target: 'tbStats' },
-  { id: 'displays', label: 'How the displays are arranged', words: 'monitor screens map second display', target: 'tbDisplayMap' },
-  { id: 'refresh', label: 'Refresh the picture', words: 'keyframe blurry frozen stuck broken glitch', target: 'optKeyframe' },
-  { id: 'zoom', label: 'Zoom back out', words: 'zoom whole screen pinch reset', target: 'optZoom' },
+  { id: 'stats', label: 'Connection details', short: 'Details', words: 'stats ping latency delay speed network bitrate', target: 'tbStats' },
+  { id: 'displays', label: 'How the displays are arranged', short: 'Displays', words: 'monitor screens map second display', target: 'tbDisplayMap' },
+  { id: 'refresh', label: 'Refresh the picture', short: 'Refresh', words: 'keyframe blurry frozen stuck broken glitch', target: 'optKeyframe' },
+  { id: 'zoom', label: 'Zoom back out', short: 'Zoom out', words: 'zoom whole screen pinch reset', target: 'optZoom' },
   { id: 'fit', label: 'Fit this window to my screen', words: 'window resize', target: 'optFit' },
-  { id: 'paste', label: 'Paste this device’s clipboard on the Mac', words: 'clipboard text send', target: 'optPaste' },
-  { id: 'copy', label: 'Copy the Mac’s clipboard to this device', words: 'clipboard text get', target: 'optCopy' },
-  { id: 'mic', label: 'Talk through your Mac', words: 'microphone voice speak call', target: 'optMic' },
-  { id: 'forceQuit', label: 'Force Quit an app', words: 'frozen stuck hung not responding kill close app', target: 'optForceQuit' },
+  { id: 'paste', label: 'Paste this device’s clipboard on the Mac', short: 'Paste', words: 'clipboard text send', target: 'optPaste' },
+  { id: 'copy', label: 'Copy the Mac’s clipboard to this device', short: 'Copy', words: 'clipboard text get', target: 'optCopy' },
+  { id: 'mic', label: 'Talk through your Mac', short: 'Talk', words: 'microphone voice speak call', target: 'optMic' },
+  { id: 'forceQuit', label: 'Force Quit an app', short: 'Force Quit', words: 'frozen stuck hung not responding kill close app', target: 'optForceQuit' },
   { id: 'remap', label: 'Remap keys', words: 'keyboard ctrl command swap change key', target: 'optRemap' },
   { id: 'editKeys', label: 'Choose the keys bar’s keys', words: 'shortcuts buttons add own', target: 'optEditKeys' },
   { id: 'hideBar', label: 'Hide the toolbar', words: 'bar tuck away', target: 'tbHide' },
   { id: 'disconnect', label: 'Disconnect', words: 'leave quit end bye exit stop close session', target: 'tbBye' },
 ];
+
+// The phone's sheet: big buttons for the everyday things, in this order (those not available here are left out).
+export const TILES = ['keys', 'sound', 'paste', 'zoom', 'refresh', 'displays', 'fullscreen', 'stats', 'copy', 'mic', 'forceQuit'];
 
 const words = s => String(s).toLowerCase().normalize('NFKD').replace(/[̀-ͯ]/g, '').split(/[^a-z0-9]+/).filter(Boolean);
 

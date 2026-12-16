@@ -14,7 +14,7 @@
 // 10-minute cache has run out, which for a page opened now and then it nearly always has (December 2026).
 const PAGES = {
   'connect.html': {
-    'version': 'ef69972ad4bc2ff3',
+    'version': 'e3438de3c1564796',
     'files': {
       'img/icon.svg': '7c1bc6f40ab04584',
       'app.webmanifest': 'f41b3b617a41d76a',
@@ -51,7 +51,7 @@ const PAGES = {
       'js/shared/mqtt.js': 'e483729ffdaff941',
       'js/shared/crypto.js': 'bdd38da62623e647',
       'js/shared/product.js': '31d36a0ec00a5e2d',
-      'css/perch.css': '49922b95b60a6021',
+      'css/perch.css': '81c355e7df336556',
       'css/connect.css': '14afb419beb8a638',
       'css/platform.css': 'a81024046cd583f3',
       'js/platform.js': '0c5a35b6260841e4',
@@ -74,7 +74,7 @@ const PAGES = {
     }
   },
   'windows/connect.html': {
-    'version': '02d12b0278219576',
+    'version': '0740c84652a74655',
     'files': {
       'windows/img/icon.svg': '4b5e1119b2797e1a',
       'windows/app.webmanifest': '8d76459d144faf50',
@@ -112,7 +112,7 @@ const PAGES = {
       'windows/js/shared/mqtt.js': 'e483729ffdaff941',
       'windows/js/shared/crypto.js': 'bdd38da62623e647',
       'windows/js/shared/product.js': '32dbef616aaf25a2',
-      'windows/css/roost.css': '792c9a5d162517e0',
+      'windows/css/roost.css': '09d71d1cef2a334a',
       'windows/css/connect.css': 'fe273501c95610ca',
       'windows/css/viewer.css': 'a8e0813539ed9a8a',
       'windows/css/platform.css': 'a81024046cd583f3',

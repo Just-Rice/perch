@@ -38,6 +38,8 @@ export function defaultPrefs({ apple = false } = {}) {
     // the usual ones) and the toolbar buttons taken off the bar. Each is cleaned where it's used.
     gestures: {}, mouseButtons: {}, hotkeys: null, tiles: null, barHide: [],
     keysBar: null, customKeys: [],
+    // The first-run cards seen, by kind of device ('phone', 'touch', 'computer'), and the one-time tips seen (viewer/help.js).
+    introSeen: [], tipsSeen: [],
     // Swiping sideways, as on a Mac: two fingers on a touchpad scroll; three on a touch screen switch desktops.
     padSwipe: 'off', swipe: 'spaces',
     clipSync: true, // what's copied on the Mac lands on this device's clipboard by itself
@@ -73,6 +75,8 @@ const CHECKS = {
   tiles: v => (Array.isArray(v) ? v.filter(x => typeof x === 'string').slice(0, 40) : undefined),
   barHide: v => (Array.isArray(v) ? v.filter(x => typeof x === 'string').slice(0, 40) : undefined),
   keysBar: v => (Array.isArray(v) ? v.slice(0, 80) : undefined),
+  introSeen: v => (Array.isArray(v) ? v.filter(x => ['phone', 'touch', 'computer'].includes(x)) : undefined),
+  tipsSeen: v => (Array.isArray(v) ? v.filter(x => typeof x === 'string').slice(0, 20) : undefined),
   customKeys: v => (Array.isArray(v) ? v.slice(0, 40) : undefined),
   swipe: v => (typeof v === 'string' ? v : undefined),
   padSwipe: v => (typeof v === 'string' ? v : undefined),

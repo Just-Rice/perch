@@ -24,6 +24,7 @@ export const ACTIONS = [
   { id: 'mic', label: 'Talk through your Mac', short: 'Talk', words: 'microphone voice speak call', target: 'optMic' },
   { id: 'forceQuit', label: 'Force Quit an app', short: 'Force Quit', words: 'frozen stuck hung not responding kill close app', target: 'optForceQuit' },
   { id: 'controls', short: 'Controls', label: 'Controls: gestures, mouse buttons, shortcuts and bars', words: 'remap customise customize change gesture swipe long press tap button shortcut hotkey toolbar tiles setup', target: 'optControls' },
+  { id: 'help', short: 'Help', glyph: '?', label: 'Gestures and shortcuts: what does what', words: 'help how tips guide gestures shortcuts keys taps swipes learn', target: 'optHelp' },
   { id: 'settings', label: 'Open Settings', words: 'preferences options menu more', target: 'tbMore' },
   { id: 'search', short: 'Search', label: 'Search actions and settings', words: 'find what', target: 'tbSearch' },
   { id: 'remap', short: 'Remap keys', label: 'Remap keys', words: 'keyboard ctrl command swap change key', target: 'optRemap' },
@@ -33,7 +34,7 @@ export const ACTIONS = [
 ];
 
 // The phone's sheet: big buttons for the everyday things, in this order (those not available here are left out).
-export const TILES = ['keys', 'sound', 'paste', 'zoom', 'refresh', 'displays', 'fullscreen', 'stats', 'copy', 'mic', 'forceQuit'];
+export const TILES = ['keys', 'sound', 'paste', 'zoom', 'refresh', 'displays', 'fullscreen', 'stats', 'copy', 'mic', 'forceQuit', 'help'];
 // …and what else can be put there (Settings > Controls > Bars).
 export const TILE_CHOICES = [...TILES, 'controls', 'editKeys', 'remap', 'search'];
 

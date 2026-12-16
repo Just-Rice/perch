@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta name="perch-build" content="9d8aa86a6f92b590">
+<meta name="perch-build" content="f340941892be1741">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
 <!-- connect-src: the public message services (shared/proto.js BROKERS), Worker relays (wss://*.workers.dev, see
      shared/wsrelay.js) and, for tests run on this computer, loopback
@@ -282,6 +282,7 @@
        a computer, a sheet from the bottom on a phone. -->
   <div id="moreMenu" class="menu set-panel" role="dialog" aria-modal="false" aria-labelledby="panelTitle" hidden>
     <div class="panel-head"><h2 id="panelTitle">Settings</h2>
+      <button type="button" id="panelHelp" class="tb-btn" data-icon="help" title="Gestures and shortcuts" aria-label="Gestures and shortcuts"></button>
       <button type="button" id="panelClose" class="tb-btn" data-icon="close" aria-label="Close settings"></button></div>
     <p id="panelConn" class="panel-conn good" hidden><span class="panel-conn-bird" aria-hidden="true"><svg viewBox="10 22 88 50" aria-hidden="true"><path d="M34 50L12 40l8 20z"/><ellipse cx="56" cy="52" rx="24" ry="17"/><circle cx="74" cy="36" r="12"/><path class="beak" d="M85 34l11 4-11 4z"/><circle class="eye" cx="77" cy="33" r="2.5"/></svg></span>
       <span><b id="panelMac">your Mac</b><span id="panelConnWords">Good connection</span></span></p>
@@ -323,6 +324,7 @@
     <p class="menu-head">Controls</p>
     <button type="button" id="optControls" class="btn small" data-icon="settings">Change gestures, buttons, shortcuts and bars…</button>
     <p class="fine" id="controlsHelp">Make taps, swipes, mouse buttons and keys do what you like, choose what the bars show, and copy your setup to another device.</p>
+    <button type="button" id="optHelp" class="btn small" data-icon="help">Gestures and shortcuts: what does what</button>
     <p class="menu-head">Mouse and touch</p>
     <label class="check" id="touchpadWrap" hidden><input type="checkbox" id="optTouchpad"> Touchpad mode</label>
     <p class="fine" id="touchpadHelp" hidden>Your finger moves the Mac's pointer like a laptop's touchpad; tap to click
@@ -453,6 +455,33 @@
       <p id="ceShareMsg" class="fine ce-note" role="status" hidden></p>
       <button type="button" id="ceResetAll" class="btn small quiet">Put every control back as it was</button>
     </section>
+  </div>
+
+  <!-- What every gesture, button and shortcut does now, from the controls as they are (viewer/help.js) -->
+  <div id="helpSheet" class="menu keys-editor help-sheet" role="dialog" aria-modal="false" aria-labelledby="helpTitle" hidden>
+    <div class="ke-head">
+      <h2 id="helpTitle">Gestures and shortcuts</h2>
+      <button type="button" id="helpDone" class="btn small primary">Done</button>
+    </div>
+    <div id="helpBody" class="help-body"></div>
+    <div class="help-foot">
+      <button type="button" id="helpChange" class="btn small" data-icon="settings">Change these…</button>
+      <button type="button" id="helpIntro" class="btn small quiet">Show the first tips again</button>
+    </div>
+  </div>
+
+  <!-- The first time on each kind of device: three cards on clicking, scrolling and where everything is (viewer/help.js) -->
+  <div id="intro" class="intro" role="dialog" aria-modal="true" aria-labelledby="introTitle" aria-describedby="introBody" hidden>
+    <div class="intro-card">
+      <div id="introArt" class="intro-art" aria-hidden="true"></div>
+      <h2 id="introTitle"></h2>
+      <p id="introBody"></p>
+      <div id="introDots" class="intro-dots" aria-hidden="true"></div>
+      <div class="intro-btns">
+        <button type="button" id="introSkip" class="btn small quiet">Skip</button>
+        <button type="button" id="introNext" class="btn primary">Next</button>
+      </div>
+    </div>
   </div>
 
   <div id="keysEditor" class="menu keys-editor" role="dialog" aria-modal="false" aria-labelledby="keysEditorTitle" hidden>

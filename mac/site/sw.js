@@ -14,7 +14,7 @@
 // 10-minute cache has run out, which for a page opened now and then it nearly always has (December 2026).
 const PAGES = {
   'connect.html': {
-    'version': '9d8aa86a6f92b590',
+    'version': 'f340941892be1741',
     'files': {
       'img/icon.svg': 'a71acb246046a0c0',
       'app.webmanifest': '7a84993c0c03bd14',
@@ -26,7 +26,7 @@ const PAGES = {
       'js/ui/app.js': 'bff5fa683a5e58f4',
       'js/ui/env.js': '6c2f10188ff7ec04',
       'js/ui/macs.js': 'f72a3ad2a4dbbcc9',
-      'js/ui/prefs.js': '3e659acd84cbe339',
+      'js/ui/prefs.js': '0d36aff3b273d9fa',
       'js/ui/device.js': 'a12f18f9118a8f74',
       'js/ui/pairlink.js': '96c396551c7b1374',
       'js/ui/connection.js': '567cacb9fca216a8',
@@ -36,7 +36,7 @@ const PAGES = {
       'js/ui/passkey.js': '542a1e96312b18e7',
       'js/ui/quick.js': '7c0c3918fa07a9b5',
       'js/ui/messages.js': '0657b218279ac9e9',
-      'js/ui/icons.js': '95640769bcd4703d',
+      'js/ui/icons.js': '1f7396a54adc4bc9',
       'js/blank.js': '5e5a8efe7b050cea',
       'js/shared/bytes.js': 'f0ce629981fbdbde',
       'js/shared/rendezvous.js': 'bc3ce8836000653b',
@@ -55,16 +55,17 @@ const PAGES = {
       'js/shared/crypto.js': 'bdd38da62623e647',
       'js/shared/product.js': '31d36a0ec00a5e2d',
       'css/perch.css': '49922b95b60a6021',
-      'css/connect.css': 'be16a772a3540941',
+      'css/connect.css': '0b763d3deb272b70',
       'css/platform.css': 'a81024046cd583f3',
       'js/platform.js': '0c5a35b6260841e4',
-      'js/viewer/viewer.js': 'a4a12c98bbfedf45',
+      'js/viewer/viewer.js': 'a713732b2fe1056f',
       'js/viewer/pointer.js': 'e75c97b9a27988cc',
       'js/viewer/keyboard.js': '61fe5d8b72403dd5',
       'js/viewer/banners.js': '42f614e439e7d757',
-      'js/viewer/actions.js': '4fabae5bf61c70a8',
-      'js/viewer/bindings.js': 'db56a0c06723422d',
+      'js/viewer/actions.js': '7500947e5c285128',
+      'js/viewer/bindings.js': 'f42683dcf261e6e2',
       'js/viewer/controls-editor.js': 'd5a60ba2e540d93e',
+      'js/viewer/help-ui.js': '07584496ea038407',
       'js/viewer/stats.js': 'ae2d9e5935621ccf',
       'js/viewer/coords.js': '4c2aadbad932c463',
       'js/viewer/away.js': '597703f28a3601c6',
@@ -76,6 +77,7 @@ const PAGES = {
       'js/viewer/wheel.js': 'f07de8581b23a5d1',
       'js/viewer/touch.js': 'd67ae578199cd091',
       'js/viewer/clicks.js': 'fd48e60b52579f9b',
+      'js/viewer/help.js': 'ac37e593a3506171',
       'js/shared/route.js': '3c44d5404f203e38'
     }
   },

@@ -32,15 +32,17 @@ export const MOUSE_BUTTONS = [
   { id: 'forward', button: 4, label: 'Forward button (at the side)', def: 'mac:forward' },
 ];
 
-// The viewer's own keyboard shortcuts, until changed: Ctrl+Alt+Shift+T reaches the toolbar, …+S the search.
+// The viewer's own keyboard shortcuts, until changed: Ctrl+Alt+Shift+T reaches the toolbar, …+S the search, …+/ (?)
+// the gestures and shortcuts.
 export const HOTKEY_DEFAULTS = [
   { combo: 'Ctrl+Alt+Shift+KeyT', to: 'act:toolbar' },
   { combo: 'Ctrl+Alt+Shift+KeyS', to: 'act:search' },
+  { combo: 'Ctrl+Alt+Shift+Slash', to: 'act:help' },
 ];
 export const MAX_HOTKEYS = 24;
 
 // Perch's own things a binding can do, by actions.js id, plus two only a shortcut needs.
-const OWN = ['settings', 'search', 'keys', 'keyboard', 'sound', 'smooth', 'balanced', 'sharp', 'fullscreen', 'capture', 'stats',
+const OWN = ['settings', 'search', 'help', 'keys', 'keyboard', 'sound', 'smooth', 'balanced', 'sharp', 'fullscreen', 'capture', 'stats',
   'displays', 'refresh', 'paste', 'copy', 'mic', 'forceQuit', 'disconnect'];
 const EXTRA = { toolbar: 'Show the toolbar and go to it' };
 const MAC_GROUPS = ['Switching', 'Editing', 'Browser', 'System', 'Mac controls'];

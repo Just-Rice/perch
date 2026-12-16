@@ -1512,11 +1512,11 @@ test('Controls on a computer: a shortcut of my own, the mouse’s back button, a
   await ready(page);
   await page.eval(`window.__perch.viewer.controls.open()`);
   assert.equal(await page.eval(`document.getElementById('ceTabKeys').getAttribute('aria-selected')`), 'true', 'a computer starts on Keyboard');
-  assert.equal(await page.eval(`document.querySelectorAll('#ceHotkeys .ce-hotkey').length`), 2, 'the usual two');
+  assert.equal(await page.eval(`document.querySelectorAll('#ceHotkeys .ce-hotkey').length`), 3, 'the usual three: the toolbar, search and help');
   // Add Ctrl+Alt+M by pressing it, and make it Mission Control.
   await page.click('#ceAddHotkey');
   await page.key('m', 'KeyM', { modifiers: 1 | 2 });
-  await page.waitFor(`document.querySelectorAll('#ceHotkeys .ce-hotkey').length === 3`, { what: 'the new shortcut' });
+  await page.waitFor(`document.querySelectorAll('#ceHotkeys .ce-hotkey').length === 4`, { what: 'the new shortcut' });
   await page.eval(`(() => { const rows = [...document.querySelectorAll('#ceHotkeys .ce-hotkey')]; const s = rows.at(-1).querySelector('select');
     s.value = 'mac:missionControl'; s.dispatchEvent(new Event('change')); })()`);
   // A shortcut with no Ctrl, Alt or Cmd is refused (it would eat typing).
@@ -1547,6 +1547,100 @@ test('Controls on a computer: a shortcut of my own, the mouse’s back button, a
   // Leave this browser as it was.
   await page.eval(`window.__perch.viewer.controls.open('ceTabShare'); document.getElementById('ceResetAll').click(); window.__perch.viewer.controls.close()`);
   assert.equal(await page.eval(`getComputedStyle(document.getElementById('tbStats')).display`) !== 'none', true);
+  assert.deepEqual(page.problems(), []);
+  await page.close();
+});
+
+const tapOn = async (page, sel) => { const c = await page.center(sel); await page.tap(c.x, c.y); };
+
+test('First run on a phone: three cards from the controls as they are, only once; the help sheet and a tip follow the controls too', async () => {
+  let page = await openPage(stack, demoUrl({ log: '0', intro: '1' }), { view: PHONE, ua: UA.iphone, name: 'intro-phone' });
+  await ready(page);
+  await page.waitFor(`!document.getElementById('intro').hidden`, { what: 'the first card' });
+  assert.equal(await page.text('#introTitle'), 'Your finger is the pointer', 'a phone starts in touchpad mode');
+  assert.equal(await page.eval(`document.activeElement.id`), 'introNext');
+  await page.shot('viewer-intro-phone-1');
+  await tapOn(page, '#introNext');
+  assert.equal(await page.text('#introTitle'), 'Two fingers to scroll');
+  assert.match(await page.text('#introBody'), /two-finger double tap to see the whole screen again/);
+  await tapOn(page, '#introNext');
+  assert.equal(await page.text('#introTitle'), 'The bird has everything else');
+  assert.equal(await page.text('#introNext'), 'Start');
+  assert.equal(await page.eval(`document.getElementById('introSkip').hidden`), true);
+  assert.equal(await page.eval(`!!document.querySelector('#introArt.bird svg')`), true, 'the bird itself on the card');
+  await page.shot('viewer-intro-phone-3');
+  await tapOn(page, '#introNext');
+  assert.equal(await page.eval(`document.getElementById('intro').hidden`), true);
+  assert.deepEqual(await page.eval(`window.__perch.viewer.prefs.get('introSeen')`), ['phone']);
+  await page.close();
+
+  // Next time: no cards. The help sheet says what the gestures do now, changed ones included.
+  page = await openPage(stack, demoUrl({ log: '0', intro: '1' }), { view: PHONE, ua: UA.iphone, name: 'intro-phone-again' });
+  await ready(page);
+  await sleep(1200);
+  assert.equal(await page.eval(`document.getElementById('intro').hidden`), true, 'seen once is enough');
+  await page.eval(`window.__perch.viewer.prefs.set('gestures', { twoTap: 'act:keys', twoDoubleTap: 'none', threeTap: 'view:reset' })`);
+  await tapOn(page, '#birdFab');
+  await tapOn(page, '#panelHelp');
+  await page.waitFor(`!document.getElementById('helpSheet').hidden`, { what: 'the help sheet' });
+  assert.equal(await page.eval(`document.getElementById('moreMenu').hidden`), true, 'Settings closed under it');
+  const help = await page.text('#helpBody');
+  assert.match(help, /Two-finger tapSpecial keys bar/);
+  assert.match(help, /Three-finger tapZoom back out to the whole screen/);
+  assert.doesNotMatch(help, /Two-finger double tap/, 'nothing on it now, so not listed');
+  assert.match(help, /The bird/);
+  await page.shot('viewer-help-phone');
+  await tapOn(page, '#helpDone');
+
+  // Zooming in for the first time: how to zoom back out, wherever that is now. Once.
+  await page.eval(`window.__perch.viewer.setView({ scale: 2, x: 0, y: 0 })`);
+  await page.waitFor(`!!document.querySelector('#banners [data-id="tip-zoom"]')`, { what: 'the zoom tip' });
+  assert.match(await page.text('#banners [data-id="tip-zoom"]'), /Three-finger tap to see the whole screen again/);
+  await page.shot('viewer-tip-zoom-phone');
+  await page.eval(`window.__perch.viewer.banners.hide('tip-zoom')`);
+  await page.eval(`window.__perch.viewer.setView({ scale: 1, x: 0, y: 0 })`);
+  await page.eval(`window.__perch.viewer.setView({ scale: 2, x: 0, y: 0 })`);
+  await sleep(100);
+  assert.equal(await page.eval(`!!document.querySelector('#banners [data-id="tip-zoom"]')`), false, 'only the first time');
+  await page.eval(`localStorage.removeItem('perch.prefs.v1')`);
+  assert.deepEqual(page.problems(), []);
+  await page.close();
+});
+
+test('First run on a computer, and the help from the keyboard: ⌃⌥⇧/ opens it, and it lists my own shortcuts', async () => {
+  const page = await openPage(stack, demoUrl({ log: '0', intro: '1' }), { view: DESKTOP, name: 'intro-desktop' });
+  await ready(page);
+  await page.waitFor(`!document.getElementById('intro').hidden`, { what: 'the first card' });
+  assert.equal(await page.text('#introTitle'), 'Your mouse and keys go to the Mac');
+  await page.shot('viewer-intro-desktop');
+  // Keys drive the cards and nothing reaches the Mac meanwhile.
+  const n = await count(page);
+  await page.key('ArrowRight', 'ArrowRight');
+  assert.equal(await page.text('#introTitle'), 'Everything else is on the bar');
+  await page.key('Escape', 'Escape');
+  assert.equal(await page.eval(`document.getElementById('intro').hidden`), true, 'Esc skips');
+  assert.equal((await messages(page, n)).filter(m => m.t === 'k').length, 0, 'no keys went to the Mac');
+  assert.deepEqual(await page.eval(`window.__perch.viewer.prefs.get('introSeen')`), ['computer']);
+
+  await page.eval(`window.__perch.viewer.prefs.set('hotkeys', [{ combo: 'Ctrl+Alt+Shift+Slash', to: 'act:help' }, { combo: 'Ctrl+Alt+KeyM', to: 'mac:missionControl' }])`);
+  await page.key('?', 'Slash', { modifiers: 1 | 2 | 8 });
+  await page.waitFor(`!document.getElementById('helpSheet').hidden`, { what: 'the help sheet from its shortcut' });
+  const help = await page.text('#helpBody');
+  assert.match(help, /⌃⌥MMission Control/);
+  assert.match(help, /Back buttonBack/);
+  assert.doesNotMatch(help, /⌃⌥⇧S/, 'a shortcut taken away is gone');
+  assert.doesNotMatch(help, /Two-finger/, 'no touch gestures on a computer');
+  await page.shot('viewer-help-desktop');
+  // "Show the first tips again" brings the cards back.
+  await page.click('#helpIntro');
+  assert.equal(await page.eval(`document.getElementById('intro').hidden`), false);
+  await page.click('#introSkip');
+  // Search finds it by "help" too.
+  await page.eval(`window.__perch.viewer._toggleMenu(true, { search: true })`);
+  await page.eval(`(() => { const s = document.getElementById('panelSearch'); s.value = 'gestures'; s.dispatchEvent(new Event('input')); })()`);
+  assert.match(await page.text('#panelResults'), /Gestures and shortcuts/);
+  await page.eval(`window.__perch.viewer._toggleMenu(false)`);
+  await page.eval(`localStorage.removeItem('perch.prefs.v1')`);
   assert.deepEqual(page.problems(), []);
   await page.close();
 });

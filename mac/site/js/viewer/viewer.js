@@ -9,6 +9,7 @@ import { Banners } from './banners.js';
 import { searchActions, matches, ACTIONS, tilesOf, BAR_BUTTONS, barHideOf } from './actions.js';
 import { GESTURES, MOUSE_BUTTONS, bindingOf, clicksFor, comboOf, hotkeysOf } from './bindings.js';
 import { ControlsEditor } from './controls-editor.js';
+import { HelpUi } from './help-ui.js';
 import { readStats, summarize, linkQuality, QUALITY_WORDS, statsLines, selectedRoute, seenReport } from './stats.js';
 import { IDENTITY, isZoomed, viewTransform, clampView, SHAPES, CENTER, shownScale } from './coords.js';
 import { LINK_HINT_MS, linkHint, rememberView } from './lastview.js';
@@ -35,6 +36,7 @@ const DOUBLE_ESC_MS = 600;   // Esc twice within this brings back a hidden point
 const ESC_SEEN_MS = 400;     // an Esc the page saw this recently already went to the Mac
 const AUTO_RECONNECT_S = 3;  // a dropped connection reconnects by itself after this many seconds (once online)
 const PING_MS = 2000;
+const INTRO_DELAY_MS = 900;  // the first-run cards come up this long after the viewer opens
 const SEEN_EVERY_MS = 20000;   // how often the viewer tells the Mac what it showed (_seen)
 const MAX_CLIP = 30000; // clipboard text, either way (the Mac has the same limit)
 const MAX_CLIP_IMAGE = 20 * 1024 * 1024; // clipboard pictures, either way (the Mac has the same limit)
@@ -143,6 +145,8 @@ export class Viewer {
     this._wireDock();
     this.controls = new ControlsEditor(this);
     this.controls.wire();
+    this.help = new HelpUi(this);
+    this.help.wire();
     this._applyBar();
     this._wireKeysBar();
     this._wireRemap();
@@ -194,6 +198,9 @@ export class Viewer {
     this._on(document, 'webkitfullscreenchange', () => this._fullscreenChanged());
     this.surface.focus({ preventScroll: true });
     this._showToolbar();
+    // The first time on this kind of device: three cards on clicking, scrolling and where everything is, once the
+    // picture has had a moment to come up.
+    this.introTimer = setTimeout(() => this.help?.maybeIntro(), INTRO_DELAY_MS);
   }
 
   // The session ended (the Mac said bye, the network went): freeze the picture and say what happened.
@@ -269,6 +276,8 @@ export class Viewer {
     clearTimeout(this.probeTimer);
     clearTimeout(this.hideNoteTimer);
     clearTimeout(this.inviteTimer);
+    clearTimeout(this.introTimer);
+    this.help?.destroy();
     this.pointer?.detach();
     this.keys?.detach();
     for (const [el, type, fn, opts] of this.listeners) el.removeEventListener(type, fn, opts);
@@ -281,7 +290,7 @@ export class Viewer {
     if (this.video) { this.video.pause(); this.video.srcObject = null; }
     this.setView(IDENTITY);
     this.banners?.clear();
-    for (const id of ['ended', 'moreMenu', 'keysBar', 'keysEditor', 'remapEditor', 'soundPrompt', 'clipSheet']) this.$(id).hidden = true;
+    for (const id of ['ended', 'moreMenu', 'keysBar', 'keysEditor', 'remapEditor', 'soundPrompt', 'clipSheet', 'controlsEditor', 'helpSheet', 'intro']) this.$(id).hidden = true;
     this._stopRemapListen();
     clearTimeout(this.clipNoteTimer);
     this.clipWaiter = null;
@@ -305,6 +314,8 @@ export class Viewer {
     if (this.pointer) this._reportView();
     this.root.classList.toggle('zoomed', zoomed);
     this.$('optZoom').disabled = !zoomed;
+    if (zoomed && !this.wasZoomed && this.touchFirst) this.help?.tip('zoom');
+    this.wasZoomed = zoomed;
   }
 
   // --- messages from the Mac ---
@@ -1551,6 +1562,7 @@ export class Viewer {
   _gesture(a) {
     const g = GESTURES.find(x => x.id === a.g);
     if (!g) return false;
+    if (g.id === 'swipeLeft' || g.id === 'swipeRight') this.help?.tip('swipe');
     const to = bindingOf(GESTURES, this.prefs.get('gestures'), g.id);
     if (to === g.def) return false;
     if (to.startsWith('click:')) return this.inputAllowed ? clicksFor(to, a.x, a.y) : true;

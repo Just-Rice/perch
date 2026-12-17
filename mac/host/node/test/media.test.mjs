@@ -279,7 +279,7 @@ function afterBigPicture(cap) {
 test('bitrate: after one big picture, an estimate far below what arrives doesn\'t take the target to the floor', () => {
   // A 10 Mbit/s link, real Windows, December 2026: 5218 -> 2609 -> 1305 -> 653 -> 459 -> 217, 640x360, half a minute to come back.
   const went = afterBigPicture(10000);
-  assert.ok(Math.min(...went) >= P.balanced.kbps * 0.6, `lowest ${Math.min(...went)}: ${went}`);
+  assert.ok(Math.min(...went) >= P.balanced.kbps * 0.45, `lowest ${Math.min(...went)}: ${went}`);
   assert.ok(went.at(-1) >= P.balanced.kbps * 0.9, `back within 12 s: ${went}`);
 });
 

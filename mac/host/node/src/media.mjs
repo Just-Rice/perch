@@ -651,7 +651,7 @@ export class BitrateController {
       if (queued && got !== null && got > 0) to = Math.min(to, got * easy);
       // (Not for Wi-Fi's burst: Chrome's estimate then is reading the same nap, 85% of what got through, and taking it
       // made each burst a cut to half, 12.6 → 6.3 → 4.9 → 3.9 Mbit/s on a 12 Mbit/s link that never queued.)
-      if (!wifi && this.remb && t - this.rembAt < 2000) to = Math.min(to, Math.max(this.remb * 0.95, this.target * 0.5, (this.receivedKbps() ?? 0) * 0.85)); // (see onRemb)
+      if (!wifi && this.remb && t - this.rembAt < 2000) to = Math.min(to, Math.max(this.remb * 0.95, this.target * 0.5));
       const offered = this.offeredKbps();
       const quiet = fractionLost <= 0.1 && offered !== null && (offered < this.target * QUIET_OFFERED || this.stalled());
       const spike = quiet && t - this.quietCutAt >= QUIET_AGAIN_MS && (this.quietCutAt === -Infinity || this._carries());
@@ -780,16 +780,16 @@ export class BitrateController {
     // on the home network from 4.3 to 2.2 Mbit/s, and 3% a second took a minute and a half to get back (host.log,
     // December 2026). Where the link really is full, the climb soon meets loss or a queue, and that cut is remembered
     // as before.
-    // What arrived in the last second says more about the link than the estimate does. After one big picture (a page that
-    // changes) Chrome's can fall to a tenth of what it is getting, and rises 3% a second from there: 461, 475, 489, 510
-    // kbit/s with 3.9 Mbit/s going out took a 10 Mbit/s link's target 5218 -> 2609 -> 1305 -> 653 -> 459 in four seconds,
-    // the picture to 640x360, and half a minute to come back (windows/tests/e2e/real.bench.mjs, December 2026). So never
-    // below what the link is carrying, and not again for an estimate that far off with nothing new since. (A link that
-    // did get that slow lets no more than that arrive, and is followed down as before.)
-    const got = this.receivedKbps() ?? 0;
-    if (this.evidenceAt <= this.lastDecrease && got > this.remb * 1.5) return;
+    // Nor is one far below what arrived in the last second, with nothing new since the last cut. After one big picture (a
+    // page that changes) Chrome's can fall to a tenth of what it is getting and rise 3% a second from there, too little for
+    // the line above: 461, 475, 489, 510 kbit/s took a 10 Mbit/s link's target 5218 -> 2609 -> 1305 -> 653 -> 459 in four
+    // seconds, the picture to 640x360, and half a minute to come back (windows/tests/e2e/real.bench.mjs; ten such slides
+    // in nine days of one Mac's host.log, December 2026). The first is still a cut to half. (A link that did get that slow
+    // lets no more than that arrive, and is followed down. Keeping every cut above 85% of what arrived as well was tried:
+    // no gain measured.)
+    if (this.evidenceAt <= this.lastDecrease && this.receivedKbps() > this.remb * 1.5) return;
     const before = this.target;
-    this._cut(t, Math.max(this.remb * 0.9, this.target * 0.5, got * 0.85), `browser estimates ${Math.round(this.remb)} kbit/s`, 0, true);
+    this._cut(t, Math.max(this.remb * 0.9, this.target * 0.5), `browser estimates ${Math.round(this.remb)} kbit/s`, 0, true);
     if (this.target < before) this.rembCut = this.remb;
   }
 

@@ -102,7 +102,9 @@ pub fn find_window(id: u32) -> Option<WindowInfo> { screens::find_window(id) }
 pub fn raise_window(id: u32) -> bool { screens::raise_window(id) }
 pub fn fit_window(id: u32, aspect: f64) -> Result<(), String> { screens::fit_window(id, aspect) }
 pub fn video_source(d: &DisplayInfo) -> Result<Box<dyn VideoSource>, String> { capture::source(d) }
-pub fn audio_capture(sink: AudioSink, levels: AudioLevels) -> Result<Box<dyn AudioCapture>, String> { audio::capture(sink, levels) }
+pub fn audio_capture(sink: AudioSink) -> Result<Box<dyn AudioCapture>, String> { audio::capture(sink) }
+pub fn speakers(level: f64) { audio::speakers(level) }
+pub fn speakers_again() { audio::speakers_again() }
 pub fn audio_outputs() -> Vec<(String, String, bool)> { audio::outputs() }
 pub fn audio_outputs_changed() -> bool { audio::outputs_changed() }
 pub fn post_input(plan: &[Planned]) { input::post(plan) }

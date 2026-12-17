@@ -127,6 +127,8 @@ struct Duplication {
     pointer: Pointer,
     crop: Vec<u8>,
     conv: Converter,
+    /// When the last picture came off the screen.
+    taken: Option<Instant>,
     /// The last picture's times: the GPU copy until the CPU could read it, reading it out (and the pointer), converting.
     took: [Duration; 3],
 }
@@ -160,7 +162,7 @@ impl Duplication {
                     let dd = dup.GetDesc();
                     return Ok(Self { device, ctx, dup, staging: None, dw: dd.ModeDesc.Width as usize, dh: dd.ModeDesc.Height as usize,
                         rotation: dd.Rotation, display, region: None, w: 0, h: 0, have: false, pointer: Pointer::default(),
-                        crop: vec![], conv: Converter::default(), took: Default::default() });
+                        crop: vec![], conv: Converter::default(), taken: None, took: Default::default() });
                 }
             }
             Err(format!("no DXGI output for {device_name}"))
@@ -247,6 +249,7 @@ impl VideoSource for Duplication {
                 // ACCESS_LOST: a mode change, full-screen app, the lock screen or a UAC prompt. Rebuild.
                 Err(e) => return Err(SourceError::Lost(e.message())),
             }
+            self.taken = Some(Instant::now());
             let mut changed = false;
             if info.LastMouseUpdateTime != 0 {
                 self.pointer.visible = info.PointerPosition.Visible.as_bool();
@@ -281,6 +284,10 @@ impl VideoSource for Duplication {
         self.compose(out).map_err(SourceError::Lost)?;
         Ok(true)
     }
+
+    fn taken(&self) -> Option<Instant> { self.taken }
+
+    fn took(&self) -> [Duration; 3] { self.took }
 
     fn name(&self) -> String { format!("Desktop Duplication {}x{}", self.display.w, self.display.h) }
 }
@@ -368,6 +375,8 @@ impl VideoSource for GdiSource {
         self.conv.convert(&src, self.w, self.h, out);
         Ok(true)
     }
+
+    fn taken(&self) -> Option<Instant> { Some(self.last_at) }
 
     fn name(&self) -> String { format!("GDI {}x{}", self.display.w, self.display.h) }
 }

@@ -519,6 +519,7 @@ mod pointer_tests {
     #[test]
     fn the_pointer_is_back_when_roost_is_killed() {
         if std::env::var_os("CI").is_none() { return; }
+        let _turn = super::super::the_screen();
         let main = super::super::displays().into_iter().find(|d| d.main).unwrap();
         let (dev, rect) = screens::device_name(main.id).unwrap();
         let d = match Duplication::new(&dev, rect) { Ok(d) => d, Err(e) => return println!("no duplication here: {e}") };
@@ -539,6 +540,7 @@ mod pointer_tests {
     #[test]
     fn the_viewer_still_sees_the_hidden_pointer() {
         if std::env::var_os("CI").is_none() { return; }
+        let _turn = super::super::the_screen();
         let main = super::super::displays().into_iter().find(|d| d.main).unwrap();
         let (dev, rect) = screens::device_name(main.id).unwrap();
         let mut d = match Duplication::new(&dev, rect) { Ok(d) => d, Err(e) => return println!("no duplication here: {e}") };

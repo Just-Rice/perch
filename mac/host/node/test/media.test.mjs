@@ -1585,6 +1585,18 @@ test('picture size: pictures too heavy to move at all give way too, though they 
   }
 });
 
+test('picture size: straight to a size that moves, and the ones too big for it are not tried again', () => {
+  // Real Windows, the whole screen moving on a 4 Mbit/s link: 1600, 1280, 960 and 640 took four seconds each.
+  const g = new ResolutionGovernor();
+  assert.equal(g.update(1306, 1600, { kbps: 1606, fps: 2 }), undefined, 'one reading says little');
+  assert.equal(g.update(1306, 1600, { kbps: 1606, fps: 3 }), 640);
+  for (let i = 0; i < 30; i++) assert.equal(g.update(1600, 1600, { kbps: 1500, fps: 20 }), undefined, 'and stays there');
+  // The better of the two readings counts, and one size down is enough for one that nearly moves.
+  const near = new ResolutionGovernor();
+  near.update(3240, 1920, { kbps: 3000, fps: 9 });
+  assert.equal(near.update(3240, 1920, { kbps: 3000, fps: 2 }), 1600);
+});
+
 test('picture size: a size that hardly moves on a full link gives way to the next one down, and comes back', () => {
   const g = new ResolutionGovernor();
   const full = fps => ({ kbps: 860, fps });

@@ -828,6 +828,7 @@ export class ResolutionGovernor {
     this.raised = false;       // stepped up this session (so a step down after it is the link dipping)
     this.choppy = null;        // {edge, kbps}: the size that moved too slowly, and what the link carried then
     this.calm = 0;             // readings in a row since then with little moving on screen
+    this.downFps = 0;          // the most pictures a second in the readings that say the size is too big
   }
 
   setFps(fps) { this.factor = fps > 30 ? 1.5 : 1; }
@@ -851,7 +852,17 @@ export class ResolutionGovernor {
     // it sends (Roost's, 1080p with all of it moving) leaves 15 to 40% unused at 3 a second.
     const heavy = !!sample && sample.kbps >= 0.5 * targetKbps && sample.kbps * CHOPPY_FPS >= sample.fps * targetKbps;
     const choppy = !!sample && (sample.kbps >= 0.85 * targetKbps || heavy) && sample.fps < CHOPPY_FPS && current > steps[0];
-    if (choppy) fit = Math.min(fit, steps[steps.indexOf(current) - 1]);
+    // Straight to a size that moves (what a picture weighs goes by its area), by the better of the two readings. One size
+    // at a time, a busy screen on a 4 Mbit/s link stood at 3 or 4 frames a second through 1600, 1280 and 960, four
+    // seconds each (windows/tests/e2e/real.bench.mjs, December 2026).
+    let tooBig = current;
+    if (choppy) {
+      const fps = Math.max(sample.fps, this.down ? this.downFps : 0);
+      this.downFps = fps;
+      let i = steps.indexOf(current) - 1;
+      while (i > 0 && fps * (current / steps[i]) ** 2 < CHOPPY_FPS * 0.8) tooBig = steps[i--];
+      fit = Math.min(fit, steps[i]);
+    } else this.downFps = Infinity;
     if (this.choppy) {
       this.calm = sample && sample.kbps < 0.5 * targetKbps ? this.calm + 1 : 0;
       if (this.calm >= CALM_READINGS || targetKbps >= this.choppy.kbps * 1.5) this.choppy = null;
@@ -862,7 +873,7 @@ export class ResolutionGovernor {
       if (++this.down < 2) return undefined;
       this.down = 0;
       if (this.raised) this.sinceDown = 0;
-      if (choppy) { this.choppy = { edge: current, kbps: targetKbps }; this.calm = 0; }
+      if (choppy) { this.choppy = { edge: tooBig, kbps: targetKbps }; this.calm = 0; }
       this.cap = fit;
       return this.cap;
     }

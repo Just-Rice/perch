@@ -250,6 +250,8 @@ impl App {
             "permissions": {"screen": true, "accessibility": true, "elevated": sys::is_elevated()},
             "displays": displays,
             "loginItem": sys::login_item_state(),
+            // Still black and silent from before this host started.
+            "hidden": self.stay,
             "features": {"curtain": sys::curtain_supported(), "encoder": crate::media::h264::NAME, "elevatedTask": sys::elevated_task_exists()},
         });
         if let Some(h) = &self.host { h.link.send(kind::HELLO, &ipc::json(&hello)); }
@@ -294,6 +296,7 @@ impl App {
         info!("Roost {VERSION} starting (pid {}{}{}{})", std::process::id(), if self.o.synthetic { ", synthetic" } else { "" },
             if self.o.echo_input { ", echo input" } else { "" }, if self.o.no_ui { ", no UI" } else { "" });
         if !self.o.ignored.is_empty() { info!("ignoring arguments: {}", self.o.ignored.join(" ")); }
+        if !self.o.synthetic { sys::speakers_recover(); }
         self.start_host();
         let mut last_tick = Instant::now();
         let mut last_outputs = Instant::now();
@@ -431,9 +434,9 @@ impl App {
                 if jsonv::b(&cmd, "active") == Some(true) {
                     // Black and silent first; only then what shows or sounds (a notification, the tray).
                     let hidden = jsonv::b(&cmd, "curtain") == Some(true);
-                    self.stay = hidden && jsonv::b(&cmd, "stay") == Some(true);
                     if cmd.contains_key("speakers") { self.set_levels(&cmd, allowed); }
-                    self.set_curtain(hidden, allowed);
+                    // (Only a screen that is black can stay so: Esc three times works through the curtain.)
+                    self.stay = self.set_curtain(hidden, allowed) && jsonv::b(&cmd, "stay") == Some(true);
                     self.pc.seal(false);
                     self.start_session(jsonv::s(&cmd, "viewer").map(str::to_owned), jsonv::s(&cmd, "route").map(str::to_owned), hidden);
                 } else {
@@ -606,19 +609,23 @@ impl App {
 
     /// The privacy curtain only ever shows from a real Roost (never in test runs: a test must not black out the
     /// screen of the PC it runs on).
-    fn set_curtain(&mut self, on: bool, allowed: bool) {
+    /// Whether it is up.
+    fn set_curtain(&mut self, on: bool, allowed: bool) -> bool {
         if !allowed || self.o.no_ui {
             if on { info!("privacy curtain requested (not shown in a test run)"); }
-            return self.out.event(json!({"e": "curtain", "up": false, "requested": on, "test": true}));
+            self.out.event(json!({"e": "curtain", "up": false, "requested": on, "test": true}));
+            return false;
         }
         let up = self.pc.curtain(on);
         self.out.event(json!({"e": "curtain", "up": up, "requested": on}));
+        up
     }
 
     /// However it ended (the host tells, or stopped): shown again, unless the owner wants a hidden PC to stay hidden.
     fn end_session(&mut self) {
         if !self.stay { self.show_again(); } else if self.session.is_some() {
             info!("the PC stays black and silent: Esc three times shows it");
+            sys::speakers(0.0);
             self.pc.seal(true);
         }
         let _ = self.input_tx.send(InputMsg::ReleaseAll(None));

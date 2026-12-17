@@ -287,6 +287,8 @@ export class Controller {
       `${a.synthetic ? ' (synthetic)' : ''}`);
     // The owner chose the curtain on a PC that can't keep it out of the picture (or a newer app can't any more).
     if (this.store.settings.curtain && !this.curtainAvailable) this.log.warn('the privacy curtain is on but this PC can\'t hide it from the picture; it stays down');
+    // Black and silent since a session of the host before this one.
+    this.staysHidden = h.hidden === true;
     // The app starts with everything off; apply what the user chose.
     this.app.command('keep-awake', { on: !!this.store.settings.keepAwake });
     this.app.command('login-item', { on: !!this.store.settings.loginItem });

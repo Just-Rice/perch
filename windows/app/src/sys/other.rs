@@ -19,6 +19,7 @@ pub fn fit_window(_id: u32, _aspect: f64) -> Result<(), String> { Err("not on th
 pub fn video_source(_d: &DisplayInfo) -> Result<Box<dyn VideoSource>, String> { Err("Only --synthetic works on this system.".into()) }
 pub fn audio_capture(_s: AudioSink) -> Result<Box<dyn AudioCapture>, String> { Err("no sound capture on this system".into()) }
 pub fn speakers(_level: f64) {}
+pub fn speakers_recover() {}
 pub fn speakers_again() {}
 pub fn audio_outputs() -> Vec<(String, String, bool)> { vec![] }
 pub fn audio_outputs_changed() -> bool { false }

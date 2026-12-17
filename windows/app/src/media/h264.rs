@@ -126,8 +126,9 @@ impl Pace {
     }
 }
 
-const FINE_QP: u32 = 26;
-const ROUGH_QP: u32 = 32;
+/// Chosen on real Windows: from 26 and 32, pages that jump still came slower than in 0.2.56.
+const FINE_QP: u32 = 32;
+const ROUGH_QP: u32 = 38;
 /// More than this much of the bitrate in one picture is a big one.
 const HEAVY_MS: u64 = 200;
 
@@ -571,10 +572,10 @@ mod tests {
             }
             bytes as u64 * 8 / (240 * gap)
         };
-        let (before, now, full) = (run(true, 33, 500), run(false, 33, 500), run(false, 17, 500));
-        println!("of 500 kbit/s: {before} as it was told, {now} as they come, {full} with all 60");
-        assert!(before < 325 && now > 400 && now < 600, "{before} and {now}");
-        assert!(full > 400 && full < 600, "{full}");
+        let (before, now, full) = (run(true, 33, 90), run(false, 33, 90), run(false, 17, 90));
+        println!("of 90 kbit/s: {before} as it was told, {now} as they come, {full} with all 60");
+        assert!(before < 60 && now > 70 && now < 110, "{before} and {now}");
+        assert!(full > 70 && full < 110, "{full}");
         // Fine already: more would not show, and would only be in the way of the next whole new picture.
         let enough = run(false, 33, 4000);
         println!("of 4000 kbit/s, where it is fine with less: {enough}");
@@ -610,13 +611,13 @@ mod tests {
         let mut p = Pace::default();
         let mut at = 0;
         let mut go = |p: &mut Pace, n: usize, bytes: usize, qp: u32| { for _ in 0..n { at += 33; p.at(at, 60); p.after(at, bytes, qp, 6000); } p.told };
-        assert!(go(&mut p, 60, 20_000, 38) < 32.0, "rough: all of the bitrate");
+        assert!(go(&mut p, 60, 20_000, 42) < 32.0, "rough: all of the bitrate");
         assert_eq!(go(&mut p, 5, 20_000, 24), 60.0, "fine: no more than it needs");
-        assert_eq!(go(&mut p, 60, 20_000, 29), 60.0, "in between: as it was");
+        assert_eq!(go(&mut p, 60, 20_000, 35), 60.0, "in between: as it was");
         go(&mut p, 1, 400_000, 24);
         assert!(go(&mut p, 5, 20_000, 24) < 32.0, "after a big one, the next come at the full rate");
         assert_eq!(go(&mut p, 40, 20_000, 24), 60.0, "for a second");
-        assert!(go(&mut p, 5, 20_000, 34) < 32.0, "rough again");
+        assert!(go(&mut p, 5, 20_000, 40) < 32.0, "rough again");
         go(&mut p, 5, 0, 0);
         assert!(p.told < 32.0, "one that was held back says nothing");
     }

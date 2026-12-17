@@ -37,8 +37,10 @@ const WM_CURTAIN: u32 = WM_APP + 6;
 const WM_REMOVE_TRAY: u32 = WM_APP + 7;
 const WM_SHOW_PANEL: u32 = WM_APP + 8;
 const WM_QUIT_APP: u32 = WM_APP + 9;
+const WM_CURTAIN_LIFT: u32 = WM_APP + 10;
 const WM_OPEN_SETUP: u32 = WM_APP + 11;
 const WM_KEEP_PANEL: u32 = WM_APP + 12;
+const WM_SEAL: u32 = WM_APP + 13;
 const TRAY_ID: u32 = 1;
 /// NIN_SELECT | NINF_KEY: the tray icon chosen with the keyboard.
 const NIN_KEYSELECT: u32 = NIN_SELECT | 1;
@@ -976,8 +978,6 @@ unsafe extern "system" fn keyboard_hook(code: i32, wp: WPARAM, lp: LPARAM) -> LR
     unsafe { CallNextHookEx(None, code, wp, lp) }
 }
 
-const WM_CURTAIN_LIFT: u32 = WM_APP + 10;
-const WM_SEAL: u32 = WM_APP + 11;
 
 unsafe extern "system" fn curtain_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
     match msg {

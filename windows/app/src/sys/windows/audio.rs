@@ -79,7 +79,8 @@ fn note() -> std::path::PathBuf { crate::options::paths::home().join("speakers.j
 fn note_down(down: &[(String, Volume, f32)]) {
     if down.is_empty() { let _ = std::fs::remove_file(note()); return; }
     let m: serde_json::Map<String, serde_json::Value> = down.iter().map(|(id, _, was)| (id.clone(), serde_json::json!(was))).collect();
-    let _ = std::fs::write(note(), serde_json::Value::Object(m).to_string());
+    let _ = std::fs::create_dir_all(crate::options::paths::home());
+    if let Err(e) = std::fs::write(note(), serde_json::Value::Object(m).to_string()) { warn!("the PC's volume could not be noted: {e}"); }
 }
 
 /// At the start: outputs left turned down by a Roost that had no time to put them back (the PC was switched off).

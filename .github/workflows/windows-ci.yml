@@ -137,6 +137,18 @@ jobs:
           node --test --test-force-exit --test-timeout=240000 tests/e2e/lock.test.mjs
           if ($LASTEXITCODE) { echo '::warning::the lock screen test failed once; retrying'; node --test --test-force-exit --test-timeout=240000 tests/e2e/lock.test.mjs }
           exit $LASTEXITCODE
+      - name: The uninstaller takes the lock screen helper with it
+        shell: powershell
+        run: |
+          $dir = Join-Path $env:RUNNER_TEMP 'Roost installed'
+          New-Item -ItemType Directory $dir | Out-Null
+          Copy-Item app/target/release/roost.exe $dir
+          $p = Start-Process (Join-Path $dir 'roost.exe') '--lock-screen','install' -Wait -PassThru
+          if ($p.ExitCode -ne 0 -or -not (Get-Service RoostLockScreen -ErrorAction SilentlyContinue)) { throw 'the helper was not installed' }
+          & ([scriptblock]::Create((Get-Content -Raw site/uninstall.ps1))) -KeepData -Dir $dir
+          if (Get-Service RoostLockScreen -ErrorAction SilentlyContinue) { throw 'the service is still there' }
+          if (Test-Path "$env:ProgramFiles\Roost\roost-lock-screen.exe") { throw 'its program is still there' }
+          if (Test-Path $dir) { throw 'Roost is still there' }
       # Screen-by-screen browser tests are timing-sensitive on GitHub's GPU-less VMs: reported without blocking.
       - name: Browser tests (Control Center, Chrome video, website screens)
         continue-on-error: true

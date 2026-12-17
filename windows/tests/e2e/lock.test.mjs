@@ -5,7 +5,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn, execFileSync } from 'node:child_process';
 import { createServer } from 'node:net';
-import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from 'node:fs';
+import { existsSync, mkdtempSync, mkdirSync, writeFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -22,7 +22,6 @@ const helper = (what) => execFileSync(APP, ['--lock-screen', what], { stdio: 'in
 
 test('a PC locked during a session is unlocked from the browser', { skip: !PASSWORD }, async (t) => {
   mkdirSync(OUT, { recursive: true });
-  helper('install');
   const stack = await startStack();
   const home = mkdtempSync(join(tmpdir(), 'roost-lock-e2e-'));
   const setup = { port: await freePort(), key: randomBytes(32).toString('base64url') };
@@ -79,7 +78,10 @@ test('a PC locked during a session is unlocked from the browser', { skip: !PASSW
   };
   try {
     await until('Roost is up', async () => (await api('state')).rendezvous?.some(b => b.connected), 30000);
-    assert.equal((await api('state')).app.lockScreen, true, 'Roost knows its helper is there');
+    // Switched on as the owner does, through Setup. (Windows' prompt answers itself on these machines.)
+    assert.equal((await api('state')).app.lockScreen, false);
+    await api('lockScreen', { on: true });
+    await until('the helper is switched on', async () => { const { app } = await api('state'); if (app.lockScreenError) t.diagnostic(app.lockScreenError); return app.lockScreen; }, 30000);
     await api('updateSettings', { patch: { curtain: true } });
     const { result } = await api('totpStart', {});
     secret = fromBase32(result.secret);
@@ -117,6 +119,11 @@ test('a PC locked during a session is unlocked from the browser', { skip: !PASSW
     await shot('4-unlocked');
     assert.equal((await api('state')).state, 'connected', 'the same session all along');
     assert.equal(roost.exitCode, null);
+    await api('lockScreen', { on: false });
+    await until('the helper is switched off', async () => !(await api('state')).app.lockScreen, 30000);
+    const there = () => { try { execFileSync('sc.exe', ['query', 'RoostLockScreen']); return true; } catch { return false; } };
+    assert.equal(there(), false, 'the service is gone');
+    assert.equal(existsSync(join(process.env.ProgramFiles, 'Roost', 'roost-lock-screen.exe')), false, 'and its program');
   } catch (e) {
     if (page) await shot('failed').catch(() => {});
     throw e;
@@ -126,7 +133,7 @@ test('a PC locked during a session is unlocked from the browser', { skip: !PASSW
     roost.kill();
     await sleep(1000);
     await stack.close();
-    helper('remove');
+    try { helper('remove'); } catch {}
     try { rmSync(home, { recursive: true, force: true }); } catch {}
   }
 });

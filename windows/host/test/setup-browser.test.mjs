@@ -330,6 +330,28 @@ test('Control Center: every flow in a real browser', { skip: !existsSync(CHROME)
     await waitFor(page, `document.querySelector('.view:not([hidden])').id === 'home'`);
   });
 
+  await t.test('unlocking the PC from afar: asked for, refused by Windows, then switched on and off', async () => {
+    const checked = () => evaluate(page, `document.getElementById('setLockScreen').checked`);
+    assert.equal(await text(page, '#lockScreenChip'), 'Off');
+    const real = controller.lockScreen;
+    controller.lockScreen = (on) => { mock.calls.push(['lockScreen', on]); return { ok: true }; };
+    await click(page, '#setLockScreen');
+    await waitFor(page, `document.getElementById('lockScreenChip').textContent === 'Waiting for you'`);
+    assert.deepEqual(mock.callsOf('lockScreen')[0], ['lockScreen', true]);
+    assert.equal(await checked(), true);
+    mock.setApp({ lockScreenError: 'You chose No when Windows asked.' });
+    await waitFor(page, `/chose No/.test(document.getElementById('lockScreenMsg').textContent)`, 'the refusal');
+    assert.equal(await checked(), false, 'the switch went back');
+    controller.lockScreen = real;
+    mock.setApp({ lockScreenError: null });
+    await click(page, '#setLockScreen');
+    await waitFor(page, `document.getElementById('lockScreenChip').textContent === 'On'`);
+    assert.match(await text(page, '#lockScreenStatus'), /type your PIN/);
+    await shootAll(page, '02-lock-screen', { scrollTo: '#lockScreenCard' });
+    await click(page, '#setLockScreen');
+    await waitFor(page, `document.getElementById('lockScreenChip').textContent === 'Off'`);
+  });
+
   await t.test('Control admin apps: asked for, refused by Windows, then switched on', async () => {
     assert.equal(await text(page, '#adminChip'), 'Off');
     assert.match(await text(page, '#adminCard'), /Task Manager/);

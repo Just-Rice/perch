@@ -796,7 +796,7 @@ export class Session {
     const s = this.lastSample ?? { kbps: 0, fps: 0 };
     const cap = this.hub.capture ?? {};
     this._send({
-      t: 'status', locked: !!this.hub.locked, link: this.media.bitrate.link, kbps: s.kbps, fps: s.fps,
+      t: 'status', locked: !!this.hub.locked, unlock: !!this.hub.lockScreenState?.on, link: this.media.bitrate.link, kbps: s.kbps, fps: s.fps,
       room: this.media.bitrate.room ?? 0, target: Math.round(this.media.bitrate.target ?? 0),
       width: cap.width ?? 0, height: cap.height ?? 0, input: !this.guest && !!this.hub.permissions.accessibility,
       window: cap.window ?? null, ...extra,

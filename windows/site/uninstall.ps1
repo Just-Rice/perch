@@ -103,6 +103,21 @@ function Uninstall-Roost {
       }
     }
 
+    # The lock screen helper is a Windows service: only an administrator can remove it, and Roost itself knows how.
+    if (Get-Service -Name 'RoostLockScreen' -ErrorAction SilentlyContinue) {
+      try {
+        $p = Start-Process -FilePath (Join-Path $dest 'roost.exe') -ArgumentList '--lock-screen', 'remove' -Verb RunAs -Wait -PassThru
+        if ($p.ExitCode -ne 0) { throw 'it answered with an error' }
+      } catch {
+        Warn "Roost's lock screen helper is still there: $($_.Exception.Message). To remove it, open PowerShell with"
+        Warn '"Run as administrator" and run:'
+        Warn ''
+        Warn '    sc.exe stop RoostLockScreen; sc.exe delete RoostLockScreen'
+        Warn ''
+        $problems++
+      }
+    }
+
     # 2. Stop it starting with Windows.
     if (Test-Path $RunKey) {
       $runValue = (Get-Item $RunKey).GetValue('Roost', $null)

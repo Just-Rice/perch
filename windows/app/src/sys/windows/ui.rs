@@ -869,13 +869,15 @@ thread_local! {
     static CURTAINS: RefCell<Vec<HWND>> = const { RefCell::new(vec![]) };
     static HOOK: RefCell<Option<HHOOK>> = const { RefCell::new(None) };
     static SEALED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    /// Windows' magnifier is started (its functions work on this thread only).
+    static MAGNIFIER: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     static ESCAPES: RefCell<Vec<std::time::Instant>> = const { RefCell::new(vec![]) };
 }
 
 /// Black windows over every display, left out of the picture (WDA_EXCLUDEFROMCAPTURE) so the viewer sees the real
 /// screen through them, with nothing on them, and click-through so the viewer's clicks reach the apps underneath. Three presses of Esc
 /// on the PC's own keyboard lift it. Returns whether it is up.
-fn curtain(on: bool) -> bool {
+pub(super) fn curtain(on: bool) -> bool {
     if !on {
         // (Taken out first: these calls can run our own window procedures, and the curtain again, before they return.)
         let windows = CURTAINS.with(|c| std::mem::take(&mut *c.borrow_mut()));
@@ -884,6 +886,7 @@ fn curtain(on: bool) -> bool {
         if let Some(k) = hook { unsafe { let _ = UnhookWindowsHookEx(k); } }
         unsafe { let _ = KillTimer(Some(hwnd()), 77); }
         seal(false);
+        arrow(true);
         return false;
     }
     if !super::curtain_supported() { return false; }
@@ -894,6 +897,7 @@ fn curtain(on: bool) -> bool {
         let hook = unsafe { SetWindowsHookExW(WH_KEYBOARD_LL, Some(keyboard_hook), Some(instance()), 0) };
         HOOK.with(|k| *k.borrow_mut() = hook.ok());
         unsafe { let _ = SetTimer(Some(hwnd()), 77, 200, Some(curtain_timer)); }
+        arrow(false);
         info!("privacy curtain up");
     }
     up
@@ -933,14 +937,41 @@ fn curtain_windows() {
 /// whatever else can come over the curtain's windows with it. (The viewer's picture would be black too, so never in a
 /// session.) It ends by itself if Roost does.
 fn seal(on: bool) {
-    use windows::Win32::UI::Magnification::{MagInitialize, MagSetFullscreenColorEffect, MagUninitialize, MAGCOLOREFFECT};
+    use windows::Win32::UI::Magnification::{MagSetFullscreenColorEffect, MAGCOLOREFFECT};
     if on == SEALED.with(|s| s.replace(on)) { return; }
     unsafe {
-        if !on { let _ = MagUninitialize(); return; }
-        let mut black = MAGCOLOREFFECT::default();
-        black.transform = [0.0; 25];
-        (black.transform[18], black.transform[24]) = (1.0, 1.0);
-        if !MagInitialize().as_bool() || !MagSetFullscreenColorEffect(&black).as_bool() { warn!("the pointer and notifications may still show on the hidden screen"); }
+        let mut e = MAGCOLOREFFECT::default();
+        e.transform = [0.0; 25];
+        (e.transform[18], e.transform[24]) = (1.0, 1.0);
+        if !on { (e.transform[0], e.transform[6], e.transform[12]) = (1.0, 1.0, 1.0); }
+        if !(magnifier() && MagSetFullscreenColorEffect(&e).as_bool()) && on { warn!("the pointer and notifications may still show on the hidden screen"); }
+    }
+}
+
+fn magnifier() -> bool {
+    if !MAGNIFIER.with(|m| m.get()) { MAGNIFIER.with(|m| m.set(unsafe { windows::Win32::UI::Magnification::MagInitialize() }.as_bool())); }
+    MAGNIFIER.with(|m| m.get())
+}
+
+static ARROW_HIDDEN: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// The pointer isn't drawn on the PC's screens now. It is still there, for clicks and for `GetCursorInfo`: the viewer's
+/// picture has it from there.
+pub fn arrow_hidden() -> bool { ARROW_HIDDEN.load(std::sync::atomic::Ordering::Relaxed) }
+
+/// The pointer shows above the curtain, so while that is up Windows draws none.
+fn arrow(show: bool) {
+    use windows::Win32::UI::Magnification::{MagShowSystemCursor, MagUninitialize};
+    if show != arrow_hidden() { return; }
+    unsafe {
+        if show {
+            let _ = MagShowSystemCursor(true);
+            let _ = MagUninitialize();
+            MAGNIFIER.with(|m| m.set(false));
+            ARROW_HIDDEN.store(false, std::sync::atomic::Ordering::Relaxed);
+        } else if magnifier() && MagShowSystemCursor(false).as_bool() {
+            ARROW_HIDDEN.store(true, std::sync::atomic::Ordering::Relaxed);
+        } else { warn!("the pointer still shows on the hidden screen"); }
     }
 }
 

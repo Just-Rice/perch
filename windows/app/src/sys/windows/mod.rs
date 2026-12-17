@@ -14,7 +14,6 @@ pub use ui::{run, Pc};
 
 use crate::options::paths;
 use crate::planner::Planned;
-use crate::sizing::AudioLevels;
 use crate::system::{AudioCapture, AudioSink, DisplayInfo, VideoSource, WindowInfo};
 use serde_json::{json, Value};
 use std::os::windows::process::CommandExt;

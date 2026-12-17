@@ -22,6 +22,7 @@ export const ACTIONS = [
   { id: 'paste', label: 'Paste this device’s clipboard on the Mac', short: 'Paste', words: 'clipboard text send', target: 'optPaste' },
   { id: 'copy', label: 'Copy the Mac’s clipboard to this device', short: 'Copy', words: 'clipboard text get', target: 'optCopy' },
   { id: 'mic', label: 'Talk through your Mac', short: 'Talk', words: 'microphone voice speak call', target: 'optMic' },
+  { id: 'screenOff', label: 'Turn the Mac’s own screen off or on', short: 'Screen off', words: 'black blank dark privacy hide display monitor sound speakers', target: 'tbBlack' },
   { id: 'forceQuit', label: 'Force Quit an app', short: 'Force Quit', words: 'frozen stuck hung not responding kill close app', target: 'optForceQuit' },
   { id: 'controls', short: 'Controls', label: 'Controls: gestures, mouse buttons, shortcuts and bars', words: 'remap customise customize change gesture swipe long press tap button shortcut hotkey toolbar tiles setup', target: 'optControls' },
   { id: 'help', short: 'Help', glyph: '?', label: 'Gestures and shortcuts: what does what', words: 'help how tips guide gestures shortcuts keys taps swipes learn', target: 'optHelp' },
@@ -34,7 +35,7 @@ export const ACTIONS = [
 ];
 
 // The phone's sheet: big buttons for the everyday things, in this order (those not available here are left out).
-export const TILES = ['keys', 'sound', 'paste', 'zoom', 'refresh', 'displays', 'fullscreen', 'stats', 'copy', 'mic', 'forceQuit', 'help'];
+export const TILES = ['keys', 'sound', 'paste', 'zoom', 'refresh', 'displays', 'fullscreen', 'stats', 'copy', 'mic', 'screenOff', 'forceQuit', 'help'];
 // …and what else can be put there (Settings > Controls > Bars).
 export const TILE_CHOICES = [...TILES, 'controls', 'editKeys', 'remap', 'search'];
 
@@ -48,7 +49,7 @@ export function tilesOf(v) {
 // always stay, so everything is still within reach.
 export const BAR_BUTTONS = [
   ['tbKeyboard', 'Keyboard'], ['tbKeys', 'Special keys'], ['tbSound', 'Sound'], ['tbFull', 'Full screen'],
-  ['tbCapture', 'Capture the mouse'], ['tbStats', 'Connection details'], ['tbHide', 'Hide the bar'], ['tbSearch', 'Search'],
+  ['tbCapture', 'Capture the mouse'], ['tbStats', 'Connection details'], ['tbBlack', 'Mac’s screen off'], ['tbHide', 'Hide the bar'], ['tbSearch', 'Search'],
 ];
 export const barHideOf = v => (Array.isArray(v) ? [...new Set(v.filter(id => BAR_BUTTONS.some(([b]) => b === id)))] : []);
 

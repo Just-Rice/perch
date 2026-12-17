@@ -1387,6 +1387,35 @@ test('Settings on a phone: a sheet from the bottom, without the keyboard popping
   await page.close();
 });
 
+test('phone: the Mac\'s screen goes off and on again from the bird\'s sheet, and the search finds it', async () => {
+  const page = await openPage(stack, demoUrl({ log: '0' }), { view: PHONE, ua: UA.iphone, name: 'dock-screen-off' });
+  await ready(page);
+  const n = await count(page);
+  const open = async () => {
+    const bird = await page.center('#birdFab');
+    await page.tap(bird.x, bird.y);
+    await page.waitFor(`!document.getElementById('moreMenu').hidden && !!document.querySelector('#panelTiles [data-action="screenOff"]')`,
+      { what: 'the sheet with Screen off' });
+  };
+  await open();
+  const tile = await page.center('#panelTiles [data-action="screenOff"]');
+  await page.tap(tile.x, tile.y);
+  await page.waitFor(`document.getElementById('tbBlack').getAttribute('aria-pressed') === 'true'`, { what: 'the screen off' });
+  if (await page.eval(`document.getElementById('moreMenu').hidden`)) await open();
+  await page.waitFor(`document.querySelector('#panelTiles [data-action="screenOff"]').getAttribute('aria-pressed') === 'true'`,
+    { what: 'the tile shows it off' });
+  await page.eval(`window.__perch.viewer._toggleMenu(false)`);
+  await page.eval(`window.__perch.viewer._toggleMenu(true)`);
+  await page.eval(`(() => { const s = document.getElementById('panelSearch'); s.value = 'screen off'; s.dispatchEvent(new Event('input', { bubbles: true })); })()`);
+  await page.waitFor(`[...document.querySelectorAll('#panelResults .panel-act')].some(b => /screen off or on/.test(b.textContent))`,
+    { what: 'the search finds it' });
+  await page.eval(`[...document.querySelectorAll('#panelResults .panel-act')].find(b => /screen off or on/.test(b.textContent)).click()`);
+  await page.waitFor(`document.getElementById('tbBlack').getAttribute('aria-pressed') === 'false'`, { what: 'the screen on again' });
+  assert.deepEqual((await messages(page, n)).filter(m => m.t === 'hide').map(m => m.on), [true, false]);
+  assert.deepEqual(page.problems(), []);
+  await page.close();
+});
+
 test('A phone gets the dock: the bird opens the sheet, its buttons work, and it can be dragged to the other side', async () => {
   const page = await openPage(stack, demoUrl({ log: '0' }), { view: PHONE, ua: UA.iphone, name: 'dock-phone' });
   await ready(page);

@@ -50,7 +50,7 @@ async function ready(page) {
 }
 
 test('desktop: the viewer shows the test picture, with the Dock at the top and the picture clear of it', async () => {
-  const page = await openPage(stack, demoUrl());
+  const page = await openPage(stack, demoUrl(), { ua: UA.macChrome });
   await ready(page);
   assert.equal(await hidden(page, 'app'), true, 'sign-in screens are gone');
   assert.equal(await page.eval(`getComputedStyle(document.getElementById('video')).objectFit`), 'contain');
@@ -266,7 +266,7 @@ test('clipboard: paste this device’s text on the PC, copy the PC’s text here
 });
 
 test('clipboard: Ctrl+V (⌘V on a Mac) pastes this device’s picture or text on the PC, and what’s copied there comes here', async () => {
-  const page = await openPage(stack, demoUrl());
+  const page = await openPage(stack, demoUrl(), { ua: UA.macChrome });
   await ready(page);
   await page.click(null, { x: 640, y: 400 });
   assert.equal(await hidden(page, 'clipSyncWrap'), false);
@@ -429,7 +429,7 @@ test('touchpad pinch: a pinch on the PC; a scroll with Ctrl held on the keyboard
 });
 
 test('desktop: keys go to the PC with the protocol\'s code, key and modifier bits; ⌘ is Ctrl on a Mac; focus loss releases them', async () => {
-  const page = await openPage(stack, demoUrl());
+  const page = await openPage(stack, demoUrl(), { ua: UA.macChrome });
   await ready(page);
   await page.click(null, { x: 640, y: 400 });
   let n = await count(page);
@@ -499,6 +499,30 @@ test('desktop: sound levels — what is sent here and the PC\'s speakers, set on
   await page.key('Escape', 'Escape');
   assert.equal(await hidden(page, 'tweaks'), true);
   await page.eval(`localStorage.clear()`);
+  await page.close();
+});
+
+test('desktop: one button turns off the PC\'s own screen and sound, and back; nothing asks for it', async () => {
+  const page = await openPage(stack, demoUrl());
+  await ready(page);
+  const n = await count(page);
+  const pressed = () => page.eval(`document.getElementById('dkBlack').getAttribute('aria-pressed')`);
+  assert.equal(await pressed(), 'false');
+  await page.click('#dkBlack');
+  await sleep(100);
+  assert.equal(await pressed(), 'true');
+  assert.match(await page.eval(`document.getElementById('dkBlack').title`), /screen and sound back on/);
+  await page.click('#dkTweaks');
+  assert.equal(await page.eval(`document.getElementById('optBlack').checked && document.getElementById('optSpeakers').disabled`), true);
+  await page.eval(`document.getElementById('twSound').scrollIntoView()`);
+  await page.shotAll('viewer-hidden', { views: { desktop: DESKTOP } });
+  await page.click('#optBlack');
+  await sleep(100);
+  assert.equal(await pressed(), 'false');
+  assert.deepEqual((await messages(page, n)).filter(m => m.t === 'hide').map(m => m.on), [true, false]);
+  assert.equal(await page.eval(`document.querySelectorAll('.banner').length`), 0, 'no notes about it');
+  await page.eval(`localStorage.clear()`);
+  assert.deepEqual(page.problems(), []);
   await page.close();
 });
 

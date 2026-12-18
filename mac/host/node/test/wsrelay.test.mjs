@@ -714,8 +714,10 @@ test('which relay is up is looked up ahead of time, so an offer does not wait fo
 
 // A session's first seconds over a pretend relay link: `rate` kbit/s (TCP: everything queues, nothing is lost), `rtt` ms
 // there and back, held back at some moment (`stall`: [from, until]); the viewer acks at most every 200 ms.
-function firstSeconds({ rate = Infinity, rtt = 60, stall = null, hint = 0 }) {
-  let t = 1000, free = 0, due = null, lastAck = -Infinity, cutAt = 0, held = 0, roomAt = 0;
+// `still`: hardly anything to send after the first picture; `wifi`: up to so many ms late at random (the order kept).
+function firstSeconds({ rate = Infinity, rtt = 60, stall = null, hint = 0, still = false, wifi = 0, seed = 1 }) {
+  const random = () => (seed = (seed * 48271) % 2147483647) / 2147483647;
+  let last = 0, t = 1000, free = 0, due = null, lastAck = -Infinity, cutAt = 0, held = 0, roomAt = 0;
   const arriving = [], acks = [];
   const peer = { bufferedAmount: 0, av: true, _send: () => {} };
   const m = new WsMediaSender({ peer, now: () => t, onKeyframe: () => {}, onBitrate: () => {}, onRoom: () => { roomAt = t - 1000; } });
@@ -725,11 +727,11 @@ function firstSeconds({ rate = Infinity, rtt = 60, stall = null, hint = 0 }) {
   for (let ms = 0; ms < 2500; ms++) {
     t = 1000 + ms;
     if (ms % 33 === 0) {
-      const n = m.totals.videoFrames, bytes = ms === 0 || m.waitingForKeyframe ? 28_000 : Math.round(m.bitrate.target * 1000 / 8 / 30);
+      const n = m.totals.videoFrames, bytes = ms === 0 || m.waitingForKeyframe ? 28_000 : still ? 900 : Math.round(m.bitrate.target * 1000 / 8 / 30);
       m.pushVideo({ keyframe: ms === 0 || m.waitingForKeyframe, ptsUs: ms * 1000, data: new Uint8Array(bytes) });
       if (m.totals.videoFrames > n) {
         free = Math.max(free, t) + bytes * 8 / rate;
-        let at = free + rtt / 2;
+        let at = last = Math.max(last, free + rtt / 2 + wifi * random());
         if (stall && at > stall[0] && at < stall[1]) at = stall[1];
         arriving.push({ at, pts: ms * 1000 });
       } else held += 33;
@@ -764,6 +766,17 @@ test('... and one that carries it, near, far or held up by Wi-Fi for a moment, i
   }
 });
 
+test('... and a still screen on Wi-Fi that holds its small pictures up is not taken for a slow link', () => {
+  for (let seed = 1; seed <= 200; seed++) {
+    const r = firstSeconds({ rate: 50000, rtt: 45, still: true, wifi: 160, seed });
+    assert.equal(r.cutAt, 0, `seed ${seed}: ${r.target}`);
+  }
+  for (let seed = 1; seed <= 20; seed++) {
+    const r = firstSeconds({ rate: 300, still: true, wifi: 60, seed });
+    assert.ok(r.roomAt === 0, `a slow one is not taken for a fast one either (seed ${seed})`);
+  }
+});
+
 test('a fast relay link with nothing remembered starts as one remembered does, within a second; a slower one is found out', () => {
   for (const link of [{}, { rtt: 220 }, { rate: 20000 }]) {
     const r = firstSeconds(link);
@@ -781,4 +794,90 @@ test('a fast relay link with nothing remembered starts as one remembered does, w
   assert.ok(far.roomAt < 2000, `after ${far.roomAt} ms`);
   // A poor link remembered is climbed out of by what gets through (noteProven), as before.
   assert.equal(firstSeconds({ hint: 300 }).roomAt, 0);
+});
+
+// A still screen (900 bytes a frame, a whole picture 12 KB) after the first pictures were read as a 400 kbit/s link,
+// over a link of `rate`: when it got out of that, how many pictures were asked for, and the highest target.
+function stillAfterGuess(rate, seconds = 40) {
+  let t = 1000, free = 0, want = false, asked = 0, due = null, lastAck = -Infinity, most = 0, outAt = 0;
+  const arriving = [], acks = [], rtt = 80;
+  const m = new WsMediaSender({ peer: { bufferedAmount: 0, av: true, _send: () => {} }, now: () => t, onKeyframe: () => { want = true; asked++; }, onBitrate: () => {} });
+  m.start();
+  asked = 0;
+  m.firsts = null;
+  for (let ms = 0; ms < seconds * 1000; ms++) {
+    t = 1000 + ms;
+    if (ms % 33 === 0) {
+      const n = m.totals.videoFrames, key = want || ms === 0, bytes = key ? 12_000 : 900;
+      m.pushVideo({ keyframe: key, ptsUs: ms * 1000, data: new Uint8Array(bytes) });
+      if (m.totals.videoFrames > n) { want = false; free = Math.max(free, t) + bytes * 8 / rate; arriving.push({ at: free + rtt / 2, pts: ms * 1000, key }); }
+    }
+    while (arriving.length && arriving[0].at <= t && !due?.key) due = arriving.shift();
+    if (due && (due.key || t - lastAck >= 200)) { acks.push({ at: t + rtt / 2, pts: due.pts, held: t - due.at }); lastAck = t; due = null; }
+    while (acks.length && acks[0].at <= t) { const a = acks.shift(); m.onAck(a.pts, a.held); }
+    if (ms === 1000) assert.ok(m.bitrate.noteMeasured(400));
+    if (ms > 1000 && ms % 500 === 0) m._judge();
+    if (ms > 1000) { most = Math.max(most, m.bitrate.target); if (!outAt && m.bitrate.target > 600) outAt = ms - 1000; }
+  }
+  m.stop();
+  return { most, outAt, asked };
+}
+
+test('a still screen on a link taken for a slow one: one whole picture shows whether it is', () => {
+  const fast = stillAfterGuess(50_000);
+  assert.ok(fast.outAt > 0 && fast.outAt < 4500, `out of it after ${fast.outAt} ms`);
+  const slow = stillAfterGuess(400);
+  assert.equal(slow.outAt, 0, `a slow one stays where it was: ${slow.most}`);
+  assert.ok(slow.asked >= 2 && slow.asked <= 4, `and is asked ever less often: ${slow.asked} in 40 s`);
+});
+
+// A relay link whose screen is calm, then moves for a second or two (its first picture four times the size), over and over:
+// `rate` kbit/s, `wifi` ms of jitter. How many times the bitrate fell by more than half in half a second, its mean, and the
+// 95th percentile of a moving picture's delay (ms).
+function bursts({ rate, wifi, seed, seconds = 90 }) {
+  const random = () => (seed = (seed * 48271) % 2147483647) / 2147483647;
+  let t = 1000, free = 0, last = 0, due = null, lastAck = -Infinity, until = 0, next = 3000, first = false, want = true;
+  let halved = 0, sum = 0, n = 0, was = 0;
+  const arriving = [], acks = [], delays = [];
+  const m = new WsMediaSender({ peer: { bufferedAmount: 0, av: true, _send: () => {} }, now: () => t, onKeyframe: () => { want = true; }, onBitrate: () => {} });
+  m.start();
+  for (let ms = 0; ms < seconds * 1000; ms++) {
+    t = 1000 + ms;
+    if (ms >= next && ms >= until) { until = ms + 500 + 1500 * random(); next = until + 1500 + 4000 * random(); first = true; }
+    if (ms % 33 === 0) {
+      const moving = ms < until, sent = m.totals.videoFrames;
+      const bytes = want ? 28_000 : moving ? Math.round(m.bitrate.target * 1000 / 8 / 30 * (first ? 4 : 1)) : 900;
+      m.pushVideo({ keyframe: want, ptsUs: ms * 1000, data: new Uint8Array(bytes) });
+      if (m.totals.videoFrames > sent) {
+        want = false;
+        if (moving) first = false;
+        free = Math.max(free, t) + bytes * 8 / rate;
+        last = Math.max(last, free + 25 + wifi * random());
+        arriving.push({ at: last, pts: ms * 1000 });
+        if (moving) delays.push(last - t);
+      }
+    }
+    while (arriving.length && arriving[0].at <= t) due = arriving.shift();
+    if (due && t - lastAck >= 200) { acks.push({ at: t + 25, pts: due.pts, held: t - due.at }); lastAck = t; due = null; }
+    while (acks.length && acks[0].at <= t) { const a = acks.shift(); m.onAck(a.pts, a.held); }
+    if (ms && ms % 500 === 0) m._judge();
+    if (ms > 5000) { sum += m.bitrate.target; n++; if (was && m.bitrate.target < was / 2) halved++; }
+    was = m.bitrate.target;
+  }
+  m.stop();
+  assert.ok(m.proven.length < 20 && m.sentLog.length < 120, `what it remembers stays small: ${m.proven.length}, ${m.sentLog.length}`);
+  delays.sort((a, b) => a - b);
+  return { halved, mean: sum / n, p95: delays[Math.floor(delays.length * 0.95)] };
+}
+
+test('a calm screen that starts to move: what has had no time to be acked is not taken for the link', () => {
+  const over = (link, key) => { let sum = 0; for (let s = 1; s <= 10; s++) sum += bursts({ ...link, seed: s * 7919 })[key]; return sum / 10; };
+  const jittery = { rate: 8000, wifi: 120 };
+  assert.ok(over(jittery, 'halved') <= 0.2, `cut by more than half ${over(jittery, 'halved')} times in 90 s`);
+  // And a link that is slow is still found, and its pictures not left to queue.
+  for (const rate of [2500, 4000]) {
+    const slow = { rate, wifi: 20 };
+    assert.ok(over(slow, 'mean') < rate * 0.85, `${rate}: ${over(slow, 'mean')}`);
+    assert.ok(over(slow, 'p95') < 200, `${rate}: ${over(slow, 'p95')} ms`);
+  }
 });

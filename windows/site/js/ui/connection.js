@@ -482,7 +482,7 @@ export class Connection {
         if (type === RELAY_T.VIDEO) {
           const v = readVideo(payload);
           if (v?.audio) this.media.audioPackets(readAudio(v.audio));
-          if (v) { this._ack(v.ptsUs); this.media.video(v); }
+          if (v) { this._ack(v.ptsUs, v.keyframe); this.media.video(v); }
           return;
         }
         if (type === RELAY_T.AUDIO) { this.media.audioPackets(readAudio(payload)); return; }
@@ -497,10 +497,12 @@ export class Connection {
   // see a backlog building in the relay and the network and send less (host wsrelay.mjs, WsMediaSender).
   // The newest frame always gets acked in the end (a moment later, if one was acked just now): a last frame never acked
   // would look to the PC like a picture falling further and further behind.
-  _ack(ptsUs) {
+  // A whole picture is acked at once: how long it took is what says how fast the link is (host wsrelay.mjs, _tryLink).
+  _ack(ptsUs, atOnce = false) {
     if (!this.caps.includes('ack')) return;
     this.ackAt = performance.now(); // when the newest frame came
     this.ackPts = ptsUs;
+    if (atOnce) { clearTimeout(this.ackTimer); this.ackTimer = null; this._sendAck(); return; }
     if (this.ackTimer) return;
     const wait = RELAY_ACK_GAP_MS - (performance.now() - (this.lastAck ?? -Infinity));
     if (wait > 0) { this.ackTimer = setTimeout(() => { this.ackTimer = null; this._sendAck(); }, wait); return; }
@@ -557,6 +559,7 @@ export class Connection {
     }, RELAY_PEER_TIMEOUT_MS);
     ws.onmessage = ev => {
       if (typeof ev.data === 'string') {
+        if (ev.data === 'pong') this.onpong?.();
         if (ev.data === 'peer' && !this.relayPeer) {
           this.relayPeer = true;
           clearTimeout(this._relayGiveUp);
@@ -575,6 +578,39 @@ export class Connection {
     };
     ws.onerror = () => {}; // onclose follows
     if (ws === early?.ws) for (const ev of early.queue.splice(0)) ws.onmessage(ev);
+  }
+
+  // Once a session, for the PC's log: how far this browser is from the relay room in use, and from one made just now by
+  // itself. A room is put near whoever opens it first, which is the PC: round trips of 31 ms and 105 with the PC always
+  // 20 from its room (host.log, December 2026) didn't say whether the room was badly placed for this browser, or this
+  // browser's network is far from everything. Middle of 7, in ms: {leg, near} (near null if it couldn't be made).
+  async relayLegs(rounds = 7, gapMs = 150) {
+    if (this.via !== 'relay' || this.closed || !this.relaySocket) return null;
+    const middle = async (ws, listen) => {
+      const took = [];
+      for (let i = 0; i < rounds && !this.closed; i++) {
+        const from = performance.now();
+        const ok = await new Promise(resolve => {
+          const t = setTimeout(() => resolve(false), 2000);
+          listen(() => { clearTimeout(t); resolve(true); });
+          try { ws.send('ping'); } catch { clearTimeout(t); resolve(false); }
+        });
+        if (ok) took.push(performance.now() - from);
+        await new Promise(r => setTimeout(r, gapMs));
+      }
+      return took.length * 2 > rounds ? Math.round(took.sort((a, b) => a - b)[took.length >> 1]) : null;
+    };
+    const leg = await middle(this.relaySocket, f => { this.onpong = f; });
+    this.onpong = null;
+    let near = null, ws;
+    try {
+      const room = toB64url(crypto.getRandomValues(new Uint8Array(16)));
+      ws = new this.WebSocketImpl(this.relayUrl.replace(/\/v1\/room\/[^/?]+/, `/v1/room/${room}`));
+      await new Promise((resolve, reject) => { ws.onopen = resolve; ws.onerror = ws.onclose = reject; setTimeout(reject, 5000); });
+      near = await middle(ws, f => { ws.onmessage = ev => { if (ev.data === 'pong') f(); }; });
+    } catch { /* not measured */ }
+    try { ws?.close(); } catch {}
+    return leg === null ? null : { leg, near };
   }
 
   // The WebRTC answer was made but won't be used (the relay was chosen instead).

@@ -2,7 +2,6 @@
 // every tab and frame has a virtual passkey authenticator (tests/e2e/cdp.mjs), so nothing ever reaches the real
 // Touch ID or iCloud Keychain. Clicks, taps and keys are real input events (CDP Input.*), so the page sees exactly
 // what a person would produce. Screenshots go to tests/e2e/out/site/ (git-ignored).
-import { execFileSync } from 'node:child_process';
 import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -20,6 +19,7 @@ export const PHONE = { width: 390, height: 844, mobile: true };
 export const PHONE_LANDSCAPE = { width: 844, height: 390, mobile: true };
 
 export const UA = {
+  macChrome: 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/155.0.0.0 Safari/537.36',
   windowsChrome: 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/155.0.0.0 Safari/537.36',
   iphone: 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_5 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.5 Mobile/15E148 Safari/604.1',
   android: 'Mozilla/5.0 (Linux; Android 15; Pixel 9) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/155.0.0.0 Mobile Safari/537.36',
@@ -37,14 +37,13 @@ export async function startStack({ broker = true } = {}) {
     extraArgs: ['--mute-audio', '--disable-features=WebRtcHideLocalIpsWithMdns'],
   });
   // Now and then (a busy machine) Chrome answers on its DevTools port before its socket accepts connections: try again.
-  // launchChrome leaves that Chrome running when it fails, so stop it (it is the only one using this profile) first.
   let chrome;
   try {
     chrome = await launch();
   } catch {
-    try { execFileSync('pkill', ['-f', `--user-data-dir=${profile}`]); } catch {}
     await sleep(1500);
-    chrome = await launch();
+    // (Left open, the servers keep a test file that couldn't start running for good, and its retry never comes.)
+    try { chrome = await launch(); } catch (e) { await server.close(); await brk?.close(); throw e; }
   }
   const targets = new Map(); // targetId -> {session, info}: every tab, popup and out-of-process frame
   const auth = await autoVirtualAuthenticator(chrome.cdp, {
@@ -94,7 +93,7 @@ export async function openPage(stack, url, { view = DESKTOP, dark = false, ua, n
   // Report Content-Security-Policy violations loudly, from every frame of the page, before any page script runs.
   await s.send('Page.addScriptToEvaluateOnNewDocument', { source:
     "addEventListener('securitypolicyviolation', e => console.error('CSP violation: ' + e.violatedDirective + ' ' + e.blockedURI), true);" });
-  if (ua) await s.send('Emulation.setUserAgentOverride', { userAgent: ua, platform: /Windows/.test(ua) ? 'Win32' : 'iPhone' });
+  if (ua) await s.send('Emulation.setUserAgentOverride', { userAgent: ua, platform: /Windows/.test(ua) ? 'Win32' : /Macintosh/.test(ua) ? 'MacIntel' : 'iPhone' });
   const page = new Page(stack, s, logs, name);
   stack.pages?.add(page);
   await page.setView({ view, dark });

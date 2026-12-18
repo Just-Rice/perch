@@ -14,7 +14,7 @@
 // 10-minute cache has run out, which for a page opened now and then it nearly always has (December 2026).
 const PAGES = {
   'connect.html': {
-    'version': '53ce0217947ff298',
+    'version': '3f1d1ac03e803d00',
     'files': {
       'img/icon.svg': '6344c7f107cf2a56',
       'app.webmanifest': '197909eca5849d35',
@@ -59,7 +59,7 @@ const PAGES = {
       'css/platform.css': 'a81024046cd583f3',
       'js/platform.js': '0c5a35b6260841e4',
       'js/viewer/viewer.js': 'a713732b2fe1056f',
-      'js/viewer/pointer.js': 'e75c97b9a27988cc',
+      'js/viewer/pointer.js': 'ec24c3789e335fa7',
       'js/viewer/keyboard.js': '61fe5d8b72403dd5',
       'js/viewer/banners.js': '42f614e439e7d757',
       'js/viewer/actions.js': '81fad73ea9c6ec0b',
@@ -67,7 +67,7 @@ const PAGES = {
       'js/viewer/controls-editor.js': 'd5a60ba2e540d93e',
       'js/viewer/help-ui.js': '07584496ea038407',
       'js/viewer/stats.js': 'ae2d9e5935621ccf',
-      'js/viewer/coords.js': '4c2aadbad932c463',
+      'js/viewer/coords.js': 'ad41b64a2f67e619',
       'js/viewer/away.js': '597703f28a3601c6',
       'js/viewer/touchpad.js': 'c593b43db223220a',
       'js/viewer/stall.js': '0b1b28b37f90b9f3',

@@ -7,6 +7,8 @@ import { passwordStrength } from '../lib/password.js';
 import { loadOpaque, registerBackupPassword } from '../lib/backup.js';
 import { launcherHtml, launcherFileName } from '../lib/launcher.js';
 
+const OFFICIAL = 'https://just-rice.github.io/perch/connect.html';
+
 export function backup(ctx) {
   const pw = $('backupPw');
   const hint = $('backupHint');
@@ -86,8 +88,9 @@ export function backup(ctx) {
   let launcherUrl = null;
   launcher.addEventListener('click', (e) => {
     const st = ctx.state;
-    const site = (st?.sites ?? []).find(x => x.official) ?? (st?.sites ?? [])[0];
-    if (!st?.macName || !site?.url) { e.preventDefault(); return; }
+    // The official site (passkeys don't matter here: a launcher's frame can't use them), as the state lists it.
+    const site = (st?.sites ?? []).find(x => x.official) ?? { url: OFFICIAL };
+    if (!st?.macName) { e.preventDefault(); return; }
     const relay = st.workerRelay?.set && st.workerRelay.url ? st.workerRelay.url : null;
     if (launcherUrl) URL.revokeObjectURL(launcherUrl);
     launcherUrl = URL.createObjectURL(new Blob([launcherHtml({ url: site.url, name: st.macName, relay })], { type: 'text/html' }));

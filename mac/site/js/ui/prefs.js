@@ -23,6 +23,8 @@ export function defaultPrefs({ apple = false } = {}) {
     lastView: null,
     // When this browser's network last looked blocked to direct connections (ms since 1970), or 0 (connection.js).
     netBlocked: 0,
+    // When a direct attempt from this browser last heard nothing back (ms since 1970), or 0 (connection.js deadBefore).
+    directDead: 0,
     captureOnClick: false, hideCursor: false,
     updateNoted: '', // the newer Perch for the Mac last offered over the picture ("1.2.3", "1.2.3 restart"): once each
     kbdNoted: false, // the phone's keyboard button has been pointed out, or used: not pointed out again
@@ -38,6 +40,9 @@ export function defaultPrefs({ apple = false } = {}) {
     // the usual ones) and the toolbar buttons taken off the bar. Each is cleaned where it's used.
     gestures: {}, mouseButtons: {}, hotkeys: null, tiles: null, barHide: [],
     keysBar: null, customKeys: [],
+    // Game controls (viewer/gamepad.js): the layouts made, the one chosen, whether it's on screen, and the bird's
+    // height while it is (out of the controls' way: the top). The shortcut ring's actions (null: the usual ones).
+    pads: [], pad: '', padOn: false, padDockY: 0, ring: null,
     // The first-run cards seen, by kind of device ('phone', 'touch', 'computer'), and the one-time tips seen (viewer/help.js).
     introSeen: [], tipsSeen: [],
     // Swiping sideways, as on a Mac: two fingers on a touchpad scroll; three on a touch screen switch desktops.
@@ -60,6 +65,7 @@ const CHECKS = {
   lastView: v => (v && typeof v.name === 'string' && typeof v.geo === 'string' && Number.isFinite(v.edge) ? { name: v.name.slice(0, 64), geo: v.geo.slice(0, 64), edge: v.edge } : undefined),
   linkRoom: v => (v && Number.isFinite(v.kbps) && v.kbps > 0 && typeof v.via === 'string' && Number.isFinite(v.at) ? { kbps: v.kbps, via: v.via, at: v.at } : undefined),
   netBlocked: v => (Number.isFinite(v) && v >= 0 ? v : undefined),
+  directDead: v => (Number.isFinite(v) && v >= 0 ? v : undefined),
   backupRelay: v => (v && typeof v === 'object' && typeof v.name === 'string' && typeof v.relay === 'string' ? { name: v.name.slice(0, 40), relay: v.relay.slice(0, 200) } : undefined),
   volume: range(0, 1),
   muted: bool, stats: bool, captureOnClick: bool, escToMac: bool, autoReconnect: bool, hideCursor: bool, tbAutoHide: bool,
@@ -75,6 +81,11 @@ const CHECKS = {
   tiles: v => (Array.isArray(v) ? v.filter(x => typeof x === 'string').slice(0, 40) : undefined),
   barHide: v => (Array.isArray(v) ? v.filter(x => typeof x === 'string').slice(0, 40) : undefined),
   keysBar: v => (Array.isArray(v) ? v.slice(0, 80) : undefined),
+  pads: v => (Array.isArray(v) ? v.slice(0, 30) : undefined), // cleaned where they're used (cleanLayouts)
+  pad: v => (typeof v === 'string' ? v.slice(0, 32) : undefined),
+  padOn: bool,
+  padDockY: range(0, 1),
+  ring: v => (Array.isArray(v) ? v.filter(x => typeof x === 'string').slice(0, 20) : undefined),
   introSeen: v => (Array.isArray(v) ? v.filter(x => ['phone', 'touch', 'computer'].includes(x)) : undefined),
   tipsSeen: v => (Array.isArray(v) ? v.filter(x => typeof x === 'string').slice(0, 20) : undefined),
   customKeys: v => (Array.isArray(v) ? v.slice(0, 40) : undefined),

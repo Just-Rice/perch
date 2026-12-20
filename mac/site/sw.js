@@ -14,7 +14,7 @@
 // 10-minute cache has run out, which for a page opened now and then it nearly always has (December 2026).
 const PAGES = {
   'connect.html': {
-    'version': 'f1c04650d5ee5177',
+    'version': '7914d93d5b5e0603',
     'files': {
       'img/icon.svg': '14b1bcdbe68fe0be',
       'app.webmanifest': '5d92efbadc48abbe',
@@ -23,7 +23,7 @@ const PAGES = {
       'img/touch-v5-152.png': '217991f253ad4310',
       'img/touch-v5-120.png': '90b5318f37b8dae4',
       'js/connect.js': 'b53b04c02fef0253',
-      'js/ui/app.js': '29217097a5db43aa',
+      'js/ui/app.js': 'bb5252ced2dfd5ac',
       'js/ui/env.js': '37da3d0532bac448',
       'js/ui/macs.js': 'f72a3ad2a4dbbcc9',
       'js/ui/prefs.js': '17288e86377ce5c3',
@@ -86,13 +86,13 @@ const PAGES = {
     }
   },
   'windows/connect.html': {
-    'version': 'efa85c443b66fa35',
+    'version': '5bbaac61563fe1b5',
     'files': {
       'windows/img/icon.svg': '4b5e1119b2797e1a',
       'windows/app.webmanifest': '8d76459d144faf50',
       'windows/img/apple-touch-icon.png': '0b462695cbc92f58',
       'windows/js/connect.js': '6eb45117cf16950d',
-      'windows/js/ui/app.js': 'd7f73f229c289053',
+      'windows/js/ui/app.js': '7aed21fb433c4193',
       'windows/js/ui/env.js': 'e7a45207aba6d25e',
       'windows/js/ui/macs.js': 'e71731168e9c2759',
       'windows/js/ui/prefs.js': '5e59c78897f88011',

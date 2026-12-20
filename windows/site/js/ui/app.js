@@ -485,7 +485,9 @@ function closeCurrent(app) {
 
 function showFailure(app, err, target) {
   const m = messageFor(err, target.route);
-  if (m.action === 'password' && target.route === 'backup') {
+  // A wrong password goes back to the form, with the reason. Nobody answering stays on its own screen instead, which
+  // offers "Test from this device" (its Try again opens the form again).
+  if (m.action === 'password' && target.route === 'backup' && !m.test) {
     return showBackup(app, { error: `${m.title}. ${m.body}`, name: target.macName });
   }
   showMessage(app, m, target);

@@ -665,10 +665,12 @@ test('Control Center: every flow in a real browser', { skip: !existsSync(CHROME)
     // Shown once backup sign-in is on; the file is made when the link is pressed (lib/launcher.js).
     await waitFor(page, `!document.getElementById('launcherRow').hidden`);
     assert.equal(await visible(page, '#launcherRelayNote'), false, 'no relay, so no word about one');
+    // The file's text, read from the Blob the page makes (fetching its blob: address would break Setup's own CSP).
+    await evaluate(page, `(() => { const make = URL.createObjectURL; URL.createObjectURL = b => { window.__launcher = b; return make(b); }; })()`);
     await evaluate(page, `document.getElementById('launcherBtn').click()`);
     await waitFor(page, `document.getElementById('launcherBtn').href.startsWith('blob:')`);
     assert.equal(await evaluate(page, `document.getElementById('launcherBtn').download`), 'Roost - amber-otter-4821.html');
-    const html = await evaluate(page, `fetch(document.getElementById('launcherBtn').href).then(r => r.text())`);
+    const html = await evaluate(page, `window.__launcher.text()`);
     assert.ok(html.includes('const target = "https://just-rice.github.io/perch/windows/connect.html#mac=amber-otter-4821";'), 'the launcher opens the official site with the name');
     assert.match(html, /<title>Roost · amber-otter-4821<\/title>/);
     assert.doesNotMatch(html, /relay=/);

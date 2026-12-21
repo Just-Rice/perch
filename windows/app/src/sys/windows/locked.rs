@@ -377,8 +377,8 @@ fn on_lock_screen() -> bool {
 
 fn is_winlogon(d: HDESK) -> bool {
     let mut name = [0u16; 32];
-    unsafe { GetUserObjectInformationW(HANDLE(d.0), UOI_NAME, Some(name.as_mut_ptr().cast()), 64, None).is_ok() }
-        && String::from_utf16_lossy(&name).trim_end_matches('\0') == "Winlogon"
+    let got = unsafe { GetUserObjectInformationW(HANDLE(d.0), UOI_NAME, Some(name.as_mut_ptr().cast()), 64, None).is_ok() };
+    got && String::from_utf16_lossy(&name).trim_end_matches('\0') == "Winlogon"
 }
 
 fn file(h: HANDLE) -> std::mem::ManuallyDrop<std::fs::File> {

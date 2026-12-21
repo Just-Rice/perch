@@ -19,7 +19,10 @@ use windows::Win32::UI::WindowsAndMessaging::{DrawIconEx, GetCursorInfo, GetIcon
 pub fn source(d: &DisplayInfo) -> Result<Box<dyn VideoSource>, String> {
     // Only the owner's lock screen helper, where they have it, can show a locked PC.
     if super::locked::locked() && super::locked::installed() {
-        return match super::locked::LockScreen::new(d) { Ok(s) => { crate::info!("showing the lock screen"); Ok(Box::new(s)) } Err(e) => Err(format!("the lock screen: {e}")) };
+        return Ok(match super::locked::LockScreen::new(d) {
+            Ok(s) => { crate::info!("showing the lock screen"); Box::new(s) }
+            Err(e) => Box::new(super::locked::NotYet::new(e)),
+        });
     }
     follow_input_desktop();
     source_here(d)

@@ -208,6 +208,9 @@ jobs:
           if ($entry.DisplayVersion -ne $version) { throw "Settings > Apps shows version $($entry.DisplayVersion)" }
           if (-not (Test-Path "$env:APPDATA\Microsoft\Windows\Start Menu\Programs\Roost.lnk")) { throw 'no Start menu shortcut' }
           "Installed Roost $version in $app"
+          # With the lock screen helper on, as Setup switches it on: uninstalling takes the service along.
+          $p = Start-Process (Join-Path $app 'roost.exe') '--lock-screen','install' -Wait -PassThru
+          if ($p.ExitCode -ne 0 -or -not (Get-Service RoostLockScreen -ErrorAction SilentlyContinue)) { throw 'the lock screen helper was not installed' }
 
           $uninstaller = ($entry.UninstallString -replace '^"([^"]+)".*$', '$1')
           Start-Process $uninstaller -ArgumentList '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART' -Wait
@@ -217,6 +220,8 @@ jobs:
           if (Test-Path $app) { throw "$app is still there after uninstalling" }
           if ((Get-Item $runKey).GetValue('Roost', $null)) { throw 'Run key still there after uninstalling' }
           if (Test-Path $uninstKey) { throw 'still listed in Settings > Apps after uninstalling' }
+          if (Get-Service RoostLockScreen -ErrorAction SilentlyContinue) { throw 'the lock screen service is still there after uninstalling' }
+          if (Test-Path "$env:ProgramFiles\Roost\roost-lock-screen.exe") { throw 'the lock screen helper is still there after uninstalling' }
           'Uninstalled cleanly'
       - uses: actions/upload-artifact@v4
         with:

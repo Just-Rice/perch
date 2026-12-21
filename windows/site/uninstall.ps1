@@ -114,7 +114,8 @@ function Uninstall-Roost {
         Warn "Roost's lock screen helper is still there: $($_.Exception.Message). To remove it, open PowerShell with"
         Warn '"Run as administrator" and run:'
         Warn ''
-        Warn '    sc.exe stop RoostLockScreen; sc.exe delete RoostLockScreen'
+        Warn '    sc.exe stop RoostLockScreen; sc.exe delete RoostLockScreen; Start-Sleep 2'
+        Warn '    Remove-Item -Recurse "$env:ProgramFiles\Roost"'
         Warn ''
         $problems++
       }

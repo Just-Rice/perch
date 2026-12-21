@@ -105,7 +105,10 @@ service for that:
   use the same desktop: those it never shows or answers.
 - roost.exe and the worker talk over two named pipes: one for pictures, one for typing. They take one client each, from
   this PC, running as that session's user (or the system). roost.exe sends nothing until it has checked that the other end
-  is the installed program.
+  is the installed program and that the system made the pipe: any program of the user's could start that one, or take the
+  pipe's name first.
+- Each locked session has a worker of its own (several people signed in, Remote Desktop), and one that ends while its
+  session is still locked is started again.
 - What it allows is what anyone sitting at the locked PC can do. The PIN or password is still needed. Any program running
   as the owner could open the pipes too while the PC is locked: it could see the lock screen and try passwords, which
   Windows limits as it does at the keyboard.

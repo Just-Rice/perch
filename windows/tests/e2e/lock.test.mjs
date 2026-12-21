@@ -98,25 +98,29 @@ test('a PC locked during a session is unlocked from the browser', { skip: !PASSW
     await sleep(4000);
     await shot('1-desktop');
 
-    execFileSync('rundll32.exe', ['user32.dll,LockWorkStation']);
     const note = `document.querySelector('#banners [data-id="locked"]')?.textContent ?? ''`;
-    await until('the browser says the PC is locked', () => page.eval(`/Type its PIN or password here/.test(${note})`));
-    await until('the lock screen is in the browser', async () => /showing the lock screen/.test(log) && (await seen()).light > 10);
-    await sleep(2000);
-    await shot('2-locked');
-    await page.eval(`document.getElementById('surface').focus()`);
-    await key(' ', 'Space', 32);
-    await sleep(4000);
-    await key('Backspace', 'Backspace', 8);
-    await typeKeys(PASSWORD);
-    await sleep(1500);
-    await shot('3-typed');
-    const before = (await seen()).frames;
-    await key('Enter', 'Enter', 13);
-    await until('unlocked, says the browser', () => page.eval(`!document.querySelector('#banners [data-id="locked"]')`));
-    await until('the desktop\'s picture goes on', async () => (await seen()).frames > before + 3);
-    await sleep(3000);
-    await shot('4-unlocked');
+    // Twice: the second time the helper, its pipes and Roost's side of them are new, in the same session.
+    for (const round of [1, 2]) {
+      const shown = log.split('showing the lock screen').length;
+      execFileSync('rundll32.exe', ['user32.dll,LockWorkStation']);
+      await until('the browser says the PC is locked', () => page.eval(`/Type its PIN or password here/.test(${note})`));
+      await until('the lock screen is in the browser', async () => log.split('showing the lock screen').length > shown && (await seen()).light > 10);
+      await sleep(2000);
+      await shot(`${round}-2-locked`);
+      await page.eval(`document.getElementById('surface').focus()`);
+      await key(' ', 'Space', 32);
+      await sleep(4000);
+      await key('Backspace', 'Backspace', 8);
+      await typeKeys(PASSWORD);
+      await sleep(1500);
+      await shot(`${round}-3-typed`);
+      const before = (await seen()).frames;
+      await key('Enter', 'Enter', 13);
+      await until('unlocked, says the browser', () => page.eval(`!document.querySelector('#banners [data-id="locked"]')`));
+      await until('the desktop\'s picture goes on', async () => (await seen()).frames > before + 3);
+      await sleep(3000);
+      await shot(`${round}-4-unlocked`);
+    }
     assert.equal((await api('state')).state, 'connected', 'the same session all along');
     assert.equal(roost.exitCode, null);
     await api('lockScreen', { on: false });

@@ -38,6 +38,8 @@ export function lockScreen(ctx) {
     if (!st) return;
     const app = st.app;
     if (asked !== null) {
+      // The old error is gone once this was asked for: the same one again is a new answer (No, chosen twice).
+      if (!app?.lockScreenError) lastError = null;
       const refused = app?.lockScreenError && app.lockScreenError !== lastError;
       if (!!app?.lockScreen === asked) asked = null;
       else if (refused || Date.now() - askedAt > WAIT_MS) {

@@ -344,6 +344,13 @@ test('Control Center: every flow in a real browser', { skip: !existsSync(CHROME)
     mock.setApp({ lockScreenError: 'You chose No when Windows asked.' });
     await waitFor(page, `/chose No/.test(document.getElementById('lockScreenMsg').textContent)`, 'the refusal');
     assert.equal(await checked(), false, 'the switch went back');
+    // No again: the controller clears the error when asked, and the same one comes back.
+    controller.lockScreen = (on) => { mock.calls.push(['lockScreen', on]); mock.setApp({ lockScreenError: null }); return { ok: true }; };
+    await click(page, '#setLockScreen');
+    await waitFor(page, `document.getElementById('lockScreenChip').textContent === 'Waiting for you'`);
+    mock.setApp({ lockScreenError: 'You chose No when Windows asked.' });
+    await waitFor(page, `document.getElementById('lockScreenChip').textContent === 'Off'`, 'the second refusal');
+    assert.equal(await checked(), false, 'the switch went back again');
     controller.lockScreen = real;
     mock.setApp({ lockScreenError: null });
     await click(page, '#setLockScreen');

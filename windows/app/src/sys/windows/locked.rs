@@ -19,7 +19,8 @@ use serde_json::json;
 use std::ffi::c_void;
 use std::io::{Read, Write};
 use std::os::windows::io::FromRawHandle;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::collections::HashMap;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, TryRecvError};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -60,8 +61,12 @@ impl Drop for Sc { fn drop(&mut self) { unsafe { let _ = CloseServiceHandle(self
 fn service(access: u32, manager: u32) -> Result<(Sc, Option<Sc>), String> {
     unsafe {
         let m = Sc(OpenSCManagerW(None, None, manager).map_err(|e| e.message())?);
-        let s = OpenServiceW(m.0, SERVICE, access).ok().map(Sc);
-        Ok((m, s))
+        // (Only "there is no such service" means that: not being let in, say, is an error.)
+        match OpenServiceW(m.0, SERVICE, access) {
+            Ok(s) => Ok((m, Some(Sc(s)))),
+            Err(e) if e.code() == ERROR_SERVICE_DOES_NOT_EXIST.to_hresult() => Ok((m, None)),
+            Err(e) => Err(e.message()),
+        }
     }
 }
 
@@ -89,7 +94,12 @@ fn install() -> Result<(), String> {
     // (The stopped service's program can hold its file a moment longer.)
     let mut copied = std::fs::copy(&me, &exe);
     for _ in 0..20 { if copied.is_ok() { break; } std::thread::sleep(Duration::from_millis(200)); copied = std::fs::copy(&me, &exe); }
-    copied.map_err(|e| format!("{}: {e}", exe.display()))?;
+    if let Err(e) = copied {
+        // The one before goes on as it was.
+        if let Some(s) = &old { unsafe { let _ = StartServiceW(s.0, None); } }
+        return Err(format!("{}: {e}", exe.display()));
+    }
+    let fresh = old.is_none();
     unsafe {
         let s = match old {
             Some(s) => s,
@@ -99,7 +109,10 @@ fn install() -> Result<(), String> {
         let mut text: Vec<u16> = "Lets the owner unlock this PC through Roost. It only does anything while the PC is locked.\0".encode_utf16().collect();
         let d = SERVICE_DESCRIPTIONW { lpDescription: PWSTR(text.as_mut_ptr()) };
         let _ = ChangeServiceConfig2W(s.0, SERVICE_CONFIG_DESCRIPTION, Some((&d as *const SERVICE_DESCRIPTIONW).cast()));
-        StartServiceW(s.0, None).map_err(|e| e.message())
+        let started = StartServiceW(s.0, None).map_err(|e| e.message());
+        // Nothing half installed is left behind.
+        if started.is_err() && fresh { let _ = DeleteService(s.0); let _ = std::fs::remove_file(&exe); let _ = std::fs::remove_dir(&dir); }
+        started
     }
 }
 
@@ -178,7 +191,10 @@ unsafe extern "system" fn service_control(control: u32, event: u32, data: *mut c
     0
 }
 
-struct Worker { session: u32, process: HANDLE }
+struct Worker { process: HANDLE }
+impl Worker {
+    fn ended(&self) -> bool { unsafe { WaitForSingleObject(self.process, 0) == WAIT_OBJECT_0 } }
+}
 impl Drop for Worker {
     fn drop(&mut self) { unsafe { let _ = TerminateProcess(self.process, 0); let _ = CloseHandle(self.process); } }
 }
@@ -194,22 +210,41 @@ unsafe extern "system" fn service_main(_: u32, _: *mut PWSTR) {
     };
     say(SERVICE_RUNNING, SERVICE_ACCEPT_STOP | SERVICE_ACCEPT_SHUTDOWN | SERVICE_ACCEPT_SESSIONCHANGE);
     // Installed or restarted on a PC that is locked already.
-    let now = WTSGetActiveConsoleSessionId();
-    if session_locked(now) { let _ = first.send(Order::Locked(now)); }
-    let mut worker: Option<Worker> = None;
-    while let Ok(o) = rx.recv() {
-        match o {
-            Order::Stop => break,
-            Order::Unlocked(id) => if worker.as_ref().is_some_and(|w| w.session == id) { worker = None; },
-            Order::Locked(id) => { worker = None; worker = start_worker(id).or(worker); }
+    for id in sessions() { if session_locked(id) { let _ = first.send(Order::Locked(id)); } }
+    // One for each locked session: with several people signed in, or Remote Desktop, more than one can be. (None: it
+    // couldn't be started yet.)
+    let mut workers: HashMap<u32, Option<Worker>> = HashMap::new();
+    loop {
+        match if workers.is_empty() { rx.recv().map_err(|_| RecvTimeoutError::Disconnected) } else { rx.recv_timeout(Duration::from_secs(2)) } {
+            Ok(Order::Stop) | Err(RecvTimeoutError::Disconnected) => break,
+            Ok(Order::Unlocked(id)) => { workers.remove(&id); }
+            // (The one before is ended first: it has the pipes' names.)
+            Ok(Order::Locked(id)) => { workers.remove(&id); workers.insert(id, start_worker(id)); }
+            // One that ended while its session is still locked is started again, or that PC couldn't be unlocked.
+            Err(RecvTimeoutError::Timeout) => for (id, w) in workers.iter_mut() {
+                if w.as_ref().is_none_or(Worker::ended) && session_locked(*id) { *w = None; *w = start_worker(*id); }
+            },
         }
     }
-    drop(worker);
+    drop(workers);
     say(SERVICE_STOPPED, 0);
+}
+
+/// Every session on the PC, the console's and Remote Desktop's.
+fn sessions() -> Vec<u32> {
+    unsafe {
+        let (mut p, mut n) = (std::ptr::null_mut::<WTS_SESSION_INFOW>(), 0u32);
+        if WTSEnumerateSessionsW(None, 0, 1, &mut p, &mut n).is_err() || p.is_null() { return vec![]; }
+        let ids = std::slice::from_raw_parts(p, n as usize).iter().map(|s| s.SessionId).filter(|id| *id != 0).collect(); // (0: the services' own.)
+        WTSFreeMemory(p.cast());
+        ids
+    }
 }
 
 /// This program, as the system account, on the lock screen of that session.
 fn start_worker(session: u32) -> Option<Worker> {
+    // (Nobody signed in, as before the first sign-in: nothing to unlock.)
+    session_user(session)?;
     unsafe {
         let (mut mine, mut token) = (HANDLE::default(), HANDLE::default());
         OpenProcessToken(GetCurrentProcess(), TOKEN_ALL_ACCESS, &mut mine).ok()?;
@@ -225,7 +260,7 @@ fn start_worker(session: u32) -> Option<Worker> {
         let _ = CloseHandle(token);
         if !ok { return None; }
         let _ = CloseHandle(pi.hThread);
-        Some(Worker { session, process: pi.hProcess })
+        Some(Worker { process: pi.hProcess })
     }
 }
 
@@ -256,8 +291,9 @@ fn serve(what: &str, session: u32, user: &str, mode: FILE_FLAGS_AND_ATTRIBUTES, 
     unsafe {
         let mut sd = PSECURITY_DESCRIPTOR::default();
         // (GW for the user would let them make more copies of the pipe: only what reading or writing it takes.)
-        let rights = if mode == PIPE_ACCESS_OUTBOUND { "0x00120189" } else { "0x00100182" };
-        ConvertStringSecurityDescriptorToSecurityDescriptorW(&HSTRING::from(format!("D:P(A;;GA;;;SY)(A;;{rights};;;{user})")), SDDL_REVISION_1, &mut sd, None).ok()?;
+        let rights = if mode == PIPE_ACCESS_OUTBOUND { "0x00120189" } else { "0x00120182" };
+        // (Owned by the system: roost.exe looks for that, as no program of the user's can make such a pipe.)
+        ConvertStringSecurityDescriptorToSecurityDescriptorW(&HSTRING::from(format!("O:SYD:P(A;;GA;;;SY)(A;;{rights};;;{user})")), SDDL_REVISION_1, &mut sd, None).ok()?;
         let sa = SECURITY_ATTRIBUTES { nLength: std::mem::size_of::<SECURITY_ATTRIBUTES>() as u32, lpSecurityDescriptor: sd.0, bInheritHandle: false.into() };
         let h = CreateNamedPipeW(&pipe_name(what, session), mode | FILE_FLAG_FIRST_PIPE_INSTANCE, PIPE_TYPE_BYTE | PIPE_READMODE_BYTE | PIPE_WAIT | PIPE_REJECT_REMOTE_CLIENTS,
             1, size, size, 0, Some(&sa));
@@ -291,6 +327,8 @@ fn receive(f: &mut std::fs::File, limit: usize) -> std::io::Result<Vec<u8>> {
 struct Wanted { display: u32, w: usize, h: usize, round: u32 }
 
 fn worker() -> i32 {
+    // One of its threads gone would leave half a helper: end it, and the service starts another.
+    std::panic::set_hook(Box::new(|_| std::process::exit(1)));
     super::set_dpi_aware();
     let session = my_session();
     let Some(user) = session_user(session) else { return 1 };
@@ -327,12 +365,20 @@ fn on_lock_screen() -> bool {
     if !locked() { return false; }
     unsafe {
         let Ok(d) = OpenInputDesktop(DESKTOP_CONTROL_FLAGS(0), false, DESKTOP_ACCESS_FLAGS(0x1000_0000)) else { return false };
-        let mut name = [0u16; 32];
-        let ok = GetUserObjectInformationW(HANDLE(d.0), UOI_NAME, Some(name.as_mut_ptr().cast()), 64, None).is_ok()
-            && String::from_utf16_lossy(&name).trim_end_matches('\0') == "Winlogon" && SetThreadDesktop(d).is_ok();
+        // This is asked for every picture and key, and Windows doesn't close the handle of a desktop a thread is on: so
+        // the thread only moves if it isn't there yet (it starts there), and then keeps that one.
+        let here = GetThreadDesktop(GetCurrentThreadId()).is_ok_and(is_winlogon);
+        if is_winlogon(d) && !here && SetThreadDesktop(d).is_ok() { return true; }
+        let ok = here && is_winlogon(d);
         let _ = CloseDesktop(d);
         ok
     }
+}
+
+fn is_winlogon(d: HDESK) -> bool {
+    let mut name = [0u16; 32];
+    unsafe { GetUserObjectInformationW(HANDLE(d.0), UOI_NAME, Some(name.as_mut_ptr().cast()), 64, None).is_ok() }
+        && String::from_utf16_lossy(&name).trim_end_matches('\0') == "Winlogon"
 }
 
 fn file(h: HANDLE) -> std::mem::ManuallyDrop<std::fs::File> {
@@ -399,13 +445,14 @@ fn take_typing(h: HANDLE, wanted: &Mutex<Wanted>) {
 
 // ---- roost.exe's side ------------------------------------------------------------------------------------------
 
-/// Where the viewer's typing goes while the lock screen is in the picture.
-static TYPING: Mutex<Option<std::fs::File>> = Mutex::new(None);
+/// Where the viewer's typing goes while the lock screen is in the picture, and which LockScreen's it is.
+static TYPING: Mutex<Option<(u64, std::fs::File)>> = Mutex::new(None);
+static NEXT: AtomicU64 = AtomicU64::new(1);
 
 /// Sends an input message to the lock screen. False: it isn't shown (any more), so it is for the desktop as usual.
 pub fn input(payload: &[u8]) -> bool {
     let mut t = TYPING.lock().unwrap();
-    let Some(f) = t.as_mut() else { return false };
+    let Some((_, f)) = t.as_mut() else { return false };
     if payload.len() <= MAX_MESSAGE && send(f, payload).is_ok() { return true; }
     *t = None;
     false
@@ -418,19 +465,39 @@ fn open(what: &str) -> Result<std::fs::File, String> {
     let name = pipe_name(what, session).to_string();
     let mut o = std::fs::OpenOptions::new();
     // (Writing as such would ask for the right to make more pipes of that name, which isn't given.)
-    if what == "typing" { o.write(true).access_mode(0x0010_0182); } else { o.read(true); }
+    if what == "typing" { o.write(true).access_mode(0x0012_0182); } else { o.read(true); }
     // (Whoever serves the pipe may learn who we are, not act as us.)
     o.security_qos_flags(SECURITY_IDENTIFICATION.0);
-    let mut f = Err(String::new());
-    for _ in 0..10 {
-        match o.open(&name) { Ok(x) => { f = Ok(x); break; } Err(e) => { f = Err(e.to_string()); std::thread::sleep(Duration::from_millis(50)); } }
-    }
-    let f = f?;
+    // Not there: the worker is still starting. Busy: it takes up to a second to notice that the one before has gone
+    // (another display chosen, a viewer that connected again).
+    let t = Instant::now();
+    let f = loop {
+        match o.open(&name) {
+            Ok(f) => break f,
+            Err(e) => {
+                let busy = e.raw_os_error() == Some(ERROR_PIPE_BUSY.0 as i32);
+                if t.elapsed() > Duration::from_millis(if busy { 2000 } else { 500 }) { return Err(e.to_string()); }
+                std::thread::sleep(Duration::from_millis(50));
+            }
+        }
+    };
     // A password may be typed into this: only to the installed program, not to one that made a pipe of that name.
     let mut pid = 0;
     unsafe { GetNamedPipeServerProcessId(HANDLE(f.as_raw_handle()), &mut pid).map_err(|e| e.message())?; }
-    if !is_worker(pid) { return Err("the lock screen's pipe isn't Roost's".into()); }
+    // (Its owner too: anyone can start the installed program and make it do as they like, but not as the system.)
+    if !is_worker(pid) || !made_by_the_system(HANDLE(f.as_raw_handle())) { return Err("the lock screen's pipe isn't Roost's".into()); }
     Ok(f)
+}
+
+fn made_by_the_system(h: HANDLE) -> bool {
+    unsafe {
+        let mut buf = [0u64; 64];
+        let sd = PSECURITY_DESCRIPTOR(buf.as_mut_ptr().cast());
+        let (mut n, mut owner, mut defaulted) = (0u32, PSID::default(), windows::core::BOOL::default());
+        GetKernelObjectSecurity(h, OWNER_SECURITY_INFORMATION.0, Some(sd), 512, &mut n).is_ok()
+            && GetSecurityDescriptorOwner(sd, &mut owner, &mut defaulted).is_ok()
+            && !owner.is_invalid() && IsWellKnownSid(owner, WinLocalSystemSid).as_bool()
+    }
 }
 
 fn is_worker(pid: u32) -> bool {
@@ -444,10 +511,12 @@ fn is_worker(pid: u32) -> bool {
 }
 
 /// The lock screen as a source of pictures, like any other display.
-pub struct LockScreen { display: u32, pictures: Receiver<Vec<u8>>, gone: Arc<AtomicBool>, size: (usize, usize), taken: Option<Instant> }
+pub struct LockScreen { id: u64, display: u32, pictures: Receiver<Vec<u8>>, gone: Arc<AtomicBool>, size: (usize, usize), taken: Option<Instant> }
 
 impl LockScreen {
     pub fn new(d: &DisplayInfo) -> Result<Self, String> {
+        // (The one before, if it is still around, holds the pipe.)
+        *TYPING.lock().unwrap() = None;
         let typing = open("typing")?;
         let mut f = open("pictures")?;
         let mut v = [0u8; 4];
@@ -462,13 +531,38 @@ impl LockScreen {
                 if !b.is_empty() && tx.send(b).is_err() { break; }
             }
         }).map_err(|e| e.to_string())?;
-        *TYPING.lock().unwrap() = Some(typing);
-        Ok(Self { display: d.id, pictures, gone, size: (0, 0), taken: None })
+        let id = NEXT.fetch_add(1, Ordering::Relaxed);
+        *TYPING.lock().unwrap() = Some((id, typing));
+        Ok(Self { id, display: d.id, pictures, gone, size: (0, 0), taken: None })
     }
 }
 
 impl Drop for LockScreen {
-    fn drop(&mut self) { self.gone.store(true, Ordering::Relaxed); *TYPING.lock().unwrap() = None; }
+    fn drop(&mut self) {
+        self.gone.store(true, Ordering::Relaxed);
+        // (A newer one is made before this one goes: its typing stays.)
+        let mut t = TYPING.lock().unwrap();
+        if t.as_ref().is_some_and(|(id, _)| *id == self.id) { *t = None; }
+    }
+}
+
+/// Locked, but the helper isn't there (yet): nothing to see, and asked for again every moment, so a session that starts
+/// now still gets the lock screen, or the desktop once it is unlocked.
+pub struct NotYet(String);
+
+impl NotYet {
+    pub fn new(why: String) -> Self {
+        static SAID: Mutex<String> = Mutex::new(String::new());
+        let mut said = SAID.lock().unwrap();
+        if *said != why { crate::warn!("the lock screen can't be shown yet: {why} (said once until it changes)"); said.clone_from(&why); }
+        Self(why)
+    }
+}
+
+impl VideoSource for NotYet {
+    fn configure(&mut self, _region: Option<Rect>, _w: usize, _h: usize) {}
+    fn next(&mut self, _out: &mut I420, _timeout: Duration) -> Result<bool, SourceError> { Err(SourceError::Lost(format!("the lock screen: {}", self.0))) }
+    fn name(&self) -> String { "the lock screen, not there yet".into() }
 }
 
 impl VideoSource for LockScreen {
@@ -503,6 +597,18 @@ impl VideoSource for LockScreen {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A program of the user's that takes the pipe's name first isn't taken for the helper, whatever it runs as.
+    #[test]
+    fn a_pipe_the_system_did_not_make_is_refused() {
+        use std::os::windows::io::AsRawHandle;
+        let name = format!("\\\\.\\pipe\\roost-lock-screen-test-{}", std::process::id());
+        let h = unsafe { CreateNamedPipeW(&HSTRING::from(name.as_str()), PIPE_ACCESS_OUTBOUND, PIPE_TYPE_BYTE, 1, 64, 64, 0, None) };
+        assert!(!h.is_invalid());
+        let f = std::fs::File::open(&name).unwrap();
+        assert!(!made_by_the_system(HANDLE(f.as_raw_handle())));
+        unsafe { let _ = CloseHandle(h); }
+    }
 
     /// The whole of it, on a PC made for it (ROOST_LOCK_TEST holds the account's password, as GitHub's do in
     /// windows-ci.yml): installed, locked, seen, the password typed, unlocked, removed.

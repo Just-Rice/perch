@@ -23,6 +23,8 @@ export function defaultPrefs({ apple = false } = {}) {
     lastView: null,
     // When this browser's network last looked blocked to direct connections (ms since 1970), or 0 (connection.js).
     netBlocked: 0,
+    // When a direct attempt from this browser last heard nothing back (ms since 1970), or 0 (connection.js deadBefore).
+    directDead: 0,
     captureOnClick: false, hideCursor: false,
     updateNoted: '', // the newer Perch for the Mac last offered over the picture ("1.2.3", "1.2.3 restart"): once each
     kbdNoted: false, // the phone's keyboard button has been pointed out, or used: not pointed out again
@@ -31,7 +33,18 @@ export function defaultPrefs({ apple = false } = {}) {
     // The toolbar: which edge it sits on, where along that edge (0..1), and whether it hides itself when not in use
     // (otherwise it stays put and the Mac's picture makes room for it).
     tbEdge: 'top', tbPos: 0.5, tbAutoHide: null, // null: hide on touch screens only
+    // On a phone: the bird button's side ('right' or 'left', or 'bar' for the bar instead) and height (0 top, 1 bottom).
+    dock: 'right', dockY: 1,
+    // Settings > Controls (viewer/bindings.js): what gestures and a mouse's extra buttons do ({id: binding}, only
+    // those changed), Perch's own shortcuts ([{combo, to}], null: the usual ones), the phone sheet's buttons (null:
+    // the usual ones) and the toolbar buttons taken off the bar. Each is cleaned where it's used.
+    gestures: {}, mouseButtons: {}, hotkeys: null, tiles: null, barHide: [],
     keysBar: null, customKeys: [],
+    // Game controls (viewer/gamepad.js): the layouts made, the one chosen, whether it's on screen, and the bird's
+    // height while it is (out of the controls' way: the top). The shortcut ring's actions (null: the usual ones).
+    pads: [], pad: '', padOn: false, padDockY: 0, ring: null,
+    // The first-run cards seen, by kind of device ('phone', 'touch', 'computer'), and the one-time tips seen (viewer/help.js).
+    introSeen: [], tipsSeen: [],
     // Swiping sideways, as on a Mac: two fingers on a touchpad scroll; three on a touch screen switch desktops.
     padSwipe: 'off', swipe: 'spaces',
     clipSync: true, // what's copied on the Mac lands on this device's clipboard by itself
@@ -52,6 +65,7 @@ const CHECKS = {
   lastView: v => (v && typeof v.name === 'string' && typeof v.geo === 'string' && Number.isFinite(v.edge) ? { name: v.name.slice(0, 64), geo: v.geo.slice(0, 64), edge: v.edge } : undefined),
   linkRoom: v => (v && Number.isFinite(v.kbps) && v.kbps > 0 && typeof v.via === 'string' && Number.isFinite(v.at) ? { kbps: v.kbps, via: v.via, at: v.at } : undefined),
   netBlocked: v => (Number.isFinite(v) && v >= 0 ? v : undefined),
+  directDead: v => (Number.isFinite(v) && v >= 0 ? v : undefined),
   backupRelay: v => (v && typeof v === 'object' && typeof v.name === 'string' && typeof v.relay === 'string' ? { name: v.name.slice(0, 40), relay: v.relay.slice(0, 200) } : undefined),
   volume: range(0, 1),
   muted: bool, stats: bool, captureOnClick: bool, escToMac: bool, autoReconnect: bool, hideCursor: bool, tbAutoHide: bool,
@@ -59,7 +73,21 @@ const CHECKS = {
   updateNoted: v => (typeof v === 'string' ? v.slice(0, 48) : undefined),
   tbEdge: v => (['top', 'bottom', 'left', 'right'].includes(v) ? v : undefined),
   tbPos: range(0, 1),
+  dock: v => (['right', 'left', 'bar'].includes(v) ? v : undefined),
+  dockY: range(0, 1),
+  gestures: v => (v && typeof v === 'object' && !Array.isArray(v) ? v : undefined),
+  mouseButtons: v => (v && typeof v === 'object' && !Array.isArray(v) ? v : undefined),
+  hotkeys: v => (Array.isArray(v) ? v.slice(0, 40) : undefined),
+  tiles: v => (Array.isArray(v) ? v.filter(x => typeof x === 'string').slice(0, 40) : undefined),
+  barHide: v => (Array.isArray(v) ? v.filter(x => typeof x === 'string').slice(0, 40) : undefined),
   keysBar: v => (Array.isArray(v) ? v.slice(0, 80) : undefined),
+  pads: v => (Array.isArray(v) ? v.slice(0, 30) : undefined), // cleaned where they're used (cleanLayouts)
+  pad: v => (typeof v === 'string' ? v.slice(0, 32) : undefined),
+  padOn: bool,
+  padDockY: range(0, 1),
+  ring: v => (Array.isArray(v) ? v.filter(x => typeof x === 'string').slice(0, 20) : undefined),
+  introSeen: v => (Array.isArray(v) ? v.filter(x => ['phone', 'touch', 'computer'].includes(x)) : undefined),
+  tipsSeen: v => (Array.isArray(v) ? v.filter(x => typeof x === 'string').slice(0, 20) : undefined),
   customKeys: v => (Array.isArray(v) ? v.slice(0, 40) : undefined),
   swipe: v => (typeof v === 'string' ? v : undefined),
   padSwipe: v => (typeof v === 'string' ? v : undefined),
@@ -68,6 +96,10 @@ const CHECKS = {
   scrollSpeed: range(...SCROLL_SPEED),
   keyRemap: v => (v && typeof v === 'object' && !Array.isArray(v) ? v : undefined), // cleaned where it's used (cleanRemap)
 };
+
+// Kept for this visit only, never saved: sound switched off stayed off on every visit after, without a word, and to
+// the person it looked as if sound had stopped working (December 2026). Each visit starts with sound on.
+export const VISIT_ONLY = ['muted'];
 
 export class Prefs {
   constructor({ storage = safeStorage(), apple = false } = {}) {
@@ -87,11 +119,19 @@ export class Prefs {
         }
       }
     } catch { /* keep the defaults */ }
+    for (const k of VISIT_ONLY) { delete this.chosen[k]; this.values[k] = defaultPrefs({ apple })[k]; }
     // The Mac-dependent ones before any Mac is chosen: what a Mac with no choices of its own starts from.
     this.base = Object.fromEntries(PER_MAC.map(k => [k, this.values[k]]));
   }
 
   get(k) { return this.values[k]; }
+
+  // What is written to storage: everything chosen but VISIT_ONLY.
+  _saved() {
+    const out = { ...this.chosen };
+    for (const k of VISIT_ONLY) delete out[k];
+    return out;
+  }
 
   set(k, v) {
     this.values[k] = v;
@@ -105,7 +145,7 @@ export class Prefs {
         for (const id of old) delete macs[id];
       }
     }
-    try { this.storage.setItem(PREFS_KEY, JSON.stringify(this.chosen)); } catch { /* not remembered, that's all */ }
+    try { this.storage.setItem(PREFS_KEY, JSON.stringify(this._saved())); } catch { /* not remembered, that's all */ }
   }
 
   // The Mac this viewer is on (an id that stays the same for it), or null: its own choices come in for PER_MAC.

@@ -1,5 +1,33 @@
 /* Perch — the connect page and the viewer. Colours and buttons come from perch.css. */
 
+/* The connect page is the app: Perch's blue-green on dark, as in the viewer and on the home-screen icon, in light mode too.
+   (The website's other pages keep perch.css's own colours.) */
+body.connect {
+  --bg: #0d1015;
+  --surface: #161a21;
+  --surface-2: #1e232c;
+  --text: #e8ebf0;
+  --muted: #9aa3b2;
+  --line: #2a303b;
+  --accent: #2dd4bf;
+  --accent-text: #04201d;
+  --accent-soft: #0f2f2c;
+  --warn: #f5b84a;
+  --warn-soft: #2e2410;
+  --bad: #ff8a7a;
+  --bad-soft: #3a1714;
+  --good: #4ade80;
+  /* The connection bird's colours (December 2026: a jade green, a warm amber and a coral, a little richer than the first
+     #4ade80, #facc15 and #ff5b4d), with its golden beak and deep eye, as in the logo. */
+  --bird-good: #3ed68c; --bird-good-glow: rgba(62, 214, 140, .38);
+  --bird-fair: #fbbf3c; --bird-fair-glow: rgba(251, 191, 60, .38);
+  --bird-poor: #ff6a5a; --bird-poor-glow: rgba(255, 106, 90, .4);
+  --bird-beak: #ffe0ad; --bird-eye: #0b1f1c;
+  --glyph: 45, 212, 191;
+  --shadow: 0 1px 2px rgba(0, 0, 0, .4), 0 4px 16px rgba(0, 0, 0, .3);
+  color-scheme: dark;
+}
+
 /* `hidden` must win over the display rules of .btn, .msg and friends. */
 [hidden] { display: none !important; }
 
@@ -128,9 +156,26 @@ input:focus-visible { outline: 3px solid var(--accent); outline-offset: 1px; }
 .tb-name { overflow: hidden; text-overflow: ellipsis; }
 /* On a phone the buttons take the room and the name gives way (down to its dot): the bar never scrolls sideways. */
 .tb-mac, .tb-name { min-width: 0; }
-.dot { flex: none; width: 10px; height: 10px; border-radius: 50%; background: #4ade80; box-shadow: 0 0 0 3px rgba(74, 222, 128, .2); }
-.dot.fair { background: #f5b84a; box-shadow: 0 0 0 3px rgba(245, 184, 74, .2); }
-.dot.poor { background: #ff6b5b; box-shadow: 0 0 0 3px rgba(255, 107, 91, .2); }
+/* The bird beside the Mac's name, on its screen as in the logo (img/icon.svg), is the connection: green when it's good, yellow when it's slow, red when it's poor. */
+.dot { flex: none; display: inline-flex; width: 38px; height: 18px; color: var(--bird-good); transition: color .4s; }
+.dot svg { width: 100%; height: 100%; fill: currentColor; filter: drop-shadow(0 0 4px var(--bird-good-glow)); }
+.dot .beak { fill: var(--bird-beak); }
+.dot .eye { fill: var(--bird-eye); }
+.dot.fair { color: var(--bird-fair); }
+.dot.fair svg { filter: drop-shadow(0 0 4px var(--bird-fair-glow)); }
+.dot.poor { color: var(--bird-poor); }
+.dot.poor svg { filter: drop-shadow(0 0 4px var(--bird-poor-glow)); }
+@media (prefers-reduced-motion: reduce) { .dot { transition: none; } }
+/* The singing finch (the bar's light, the phone's bird button, the sheet's heading): its notes say the connection too,
+   three for good, two for slow, one for poor, for anyone who can't tell the colours apart. */
+.finch { fill: currentColor; }
+.finch .beak { fill: var(--bird-beak); }
+.finch .eye { fill: var(--bird-eye); }
+.finch .shade { fill: #000; fill-opacity: .28; }
+.finch .breast { fill: #fff; fill-opacity: .22; }
+.finch .song { fill: none; stroke: currentColor; stroke-width: 4.6; stroke-linecap: round; transition: stroke .4s; }
+.fair .finch .song-3, .poor .finch .song-2, .poor .finch .song-3 { stroke: rgba(255, 255, 255, .2); }
+@media (prefers-reduced-motion: reduce) { .finch .song { transition: none; } }
 .tb-btn {
   flex: none; display: inline-grid; place-items: center; width: 44px; height: 44px; border: 0; border-radius: 10px;
   background: transparent; color: inherit; cursor: pointer; font: inherit;
@@ -471,3 +516,183 @@ input:focus-visible { outline: 3px solid var(--accent); outline-offset: 1px; }
 .menu .level input[type=range] { width: 100%; accent-color: #2dd4bf; }
 .menu .level input[type=range]:disabled { opacity: .4; }
 .menu .level output { text-align: right; font-variant-numeric: tabular-nums; color: #9aa3b2; font-size: .9rem; }
+
+/* Settings: a panel down the right side on a computer, a sheet from the bottom on a phone (viewer.js _toggleMenu).
+   Its search finds actions as well as settings (viewer/actions.js). */
+#moreMenu.set-panel {
+  top: calc(env(safe-area-inset-top) + 58px); right: 12px; bottom: 12px; left: auto; width: min(380px, calc(100% - 24px));
+  max-height: none; gap: 10px; border-radius: 16px; padding: 14px 16px 16px;
+  background: rgba(22, 25, 32, .97); box-shadow: 0 12px 40px rgba(0, 0, 0, .5); z-index: 5;
+}
+/* Beside the bar wherever it is, never over it: its Settings button closes the panel again. */
+.viewer.tb-bottom #moreMenu.set-panel { top: 12px; bottom: calc(env(safe-area-inset-bottom) + 58px); }
+.viewer.tb-left #moreMenu.set-panel { top: 12px; left: 64px; right: auto; }
+.viewer.tb-right #moreMenu.set-panel { top: 12px; right: 64px; }
+@media (max-width: 640px) {
+  #moreMenu.set-panel, .viewer.tb-bottom #moreMenu.set-panel, .viewer.tb-left #moreMenu.set-panel, .viewer.tb-right #moreMenu.set-panel {
+    top: auto; bottom: 0; left: 0; right: 0; width: auto; max-height: 86dvh; border-radius: 20px 20px 0 0;
+    border: 1px solid rgba(255, 255, 255, .14); border-bottom: 0;
+    padding: 12px calc(env(safe-area-inset-right) + 16px) calc(env(safe-area-inset-bottom) + 16px) calc(env(safe-area-inset-left) + 16px);
+    box-shadow: 0 -12px 40px rgba(0, 0, 0, .45);
+  }
+}
+.panel-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.panel-head h2 { margin: 0; font-size: 1.15rem; font-weight: 700; }
+.panel-search { position: relative; display: block; }
+.panel-search-icon { position: absolute; left: 12px; top: 50%; transform: translateY(-50%); display: flex; color: #2dd4bf; pointer-events: none; }
+.panel-search-icon .icon { width: 18px; height: 18px; }
+.panel-search input {
+  box-sizing: border-box; width: 100%; min-height: 46px; padding: 10px 12px 10px 40px; border-radius: 12px;
+  border: 1px solid rgba(255, 255, 255, .16); background: rgba(255, 255, 255, .08); color: #fff; font: inherit; font-size: 1rem;
+}
+.panel-search input::placeholder { color: #9aa3b2; }
+.panel-search input::-webkit-search-cancel-button { filter: invert(1); }
+.panel-results { display: flex; flex-direction: column; gap: 2px; }
+.panel-results[hidden] { display: none; }
+.panel-act {
+  display: flex; align-items: center; min-height: 44px; width: 100%; padding: 8px 12px; border: 0; border-radius: 10px;
+  background: none; color: #eef2f8; font: inherit; font-weight: 600; text-align: left; cursor: pointer;
+}
+.panel-act:hover, .panel-act:focus-visible { background: rgba(45, 212, 191, .16); }
+.panel-results .panel-act:first-child { background: rgba(45, 212, 191, .2); }
+.panel-nav { display: flex; flex-wrap: wrap; gap: 6px; }
+.panel-nav[hidden] { display: none; }
+.panel-chip {
+  min-height: 36px; padding: 6px 12px; border-radius: 999px; border: 1px solid rgba(255, 255, 255, .14);
+  background: rgba(255, 255, 255, .06); color: #eef2f8; font: inherit; font-size: .88rem; font-weight: 600; cursor: pointer;
+}
+.panel-chip:hover { border-color: #2dd4bf; }
+#moreMenu .no-match { display: none !important; }
+#moreMenu .menu-head { scroll-margin-top: 8px; margin-top: 10px; text-transform: none; letter-spacing: 0; font-size: .95rem; color: #2dd4bf; }
+
+/* The phone's dock (viewer.js _dockMode): the bar gives way to a bird button at the side of the screen, coloured
+   by the connection, with the keyboard button under it. Elsewhere the dock is only a wrapper. */
+.dock { display: contents; }
+.viewer.phone .toolbar, .viewer.phone .handle { display: none !important; }
+.viewer.phone .dock {
+  position: absolute; z-index: 3; right: calc(env(safe-area-inset-right) + 12px);
+  display: flex; flex-direction: column; align-items: flex-end; gap: 12px;
+  /* Its chosen height, but never under the phone's keyboard or the keys bar, nor past the notch. */
+  top: clamp(calc(env(safe-area-inset-top) + 12px), var(--dock-top, 100%),
+    calc(100% - var(--kb-inset, 0px) - var(--dock-room, 0px) - env(safe-area-inset-bottom) - 18px - var(--dock-h, 56px)));
+}
+.viewer.phone.dock-left .dock { right: auto; left: calc(env(safe-area-inset-left) + 12px); align-items: flex-start; }
+.viewer.phone.dock-dragging .dock { right: auto; }
+.viewer.phone .dock .kbd-fab { position: relative; inset: auto !important; }
+.bird-fab {
+  width: 56px; height: 56px; padding: 0; border-radius: 50%; display: grid; place-items: center; cursor: grab;
+  background: rgba(22, 25, 32, .86); border: 1px solid rgba(255, 255, 255, .22); box-shadow: 0 4px 16px rgba(0, 0, 0, .35);
+  color: var(--bird-good); touch-action: none; -webkit-user-select: none; user-select: none; transition: color .4s;
+}
+.bird-fab[hidden] { display: none; }
+.bird-fab svg, .panel-conn-bird svg { width: 100%; height: 100%; fill: currentColor; }
+.bird-fab svg { width: 42px; height: 20px; filter: drop-shadow(0 0 5px currentColor); }
+.bird-fab .beak, .panel-conn-bird .beak { fill: var(--bird-beak); }
+.bird-fab .eye, .panel-conn-bird .eye { fill: var(--bird-eye); }
+.bird-fab.fair, .panel-conn.fair { color: var(--bird-fair); }
+.bird-fab.poor, .panel-conn.poor { color: var(--bird-poor); }
+.bird-fab[aria-expanded="true"] { border-color: #2dd4bf; box-shadow: 0 0 0 3px rgba(45, 212, 191, .35), 0 4px 16px rgba(0, 0, 0, .35); }
+.viewer.dock-dragging .bird-fab { cursor: grabbing; transform: scale(1.08); }
+@supports (backdrop-filter: blur(8px)) { .bird-fab { backdrop-filter: blur(12px); } }
+@media (prefers-reduced-motion: reduce) { .bird-fab { transition: none; } }
+
+/* In the sheet, on a phone: which Mac, how the connection is, and big buttons for the everyday things. */
+.panel-conn { display: flex; align-items: center; gap: 12px; margin: 0; color: var(--bird-good); }
+.panel-conn[hidden] { display: none; }
+.panel-conn-bird { flex: none; display: inline-flex; width: 48px; height: 22px; }
+.panel-conn > span:last-child { display: flex; flex-direction: column; min-width: 0; line-height: 1.3; font-size: .86rem; font-weight: 600; }
+.panel-conn b { color: #eef2f8; font-size: 1.02rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.panel-tiles { display: grid; grid-template-columns: repeat(auto-fill, minmax(84px, 1fr)); gap: 8px; }
+.panel-tiles[hidden] { display: none; }
+.panel-tile {
+  display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 6px; min-height: 76px; padding: 10px 4px;
+  border-radius: 14px; border: 1px solid rgba(255, 255, 255, .1); background: rgba(255, 255, 255, .06); color: #eef2f8;
+  font: inherit; font-size: .84rem; font-weight: 600; line-height: 1.2; text-align: center; cursor: pointer;
+}
+.panel-tile:active { background: rgba(255, 255, 255, .14); }
+.panel-tile[aria-pressed="true"] { background: rgba(45, 212, 191, .18); border-color: rgba(45, 212, 191, .6); color: #5eead4; }
+.panel-tile-mark { display: grid; place-items: center; height: 24px; font-size: 1.35rem; line-height: 1; }
+.panel-tile-mark .icon { width: 24px; height: 24px; }
+.panel-tile.bye { grid-column: 1 / -1; flex-direction: row; gap: 10px; min-height: 52px; color: #ff8a7d; border-color: rgba(255, 107, 91, .35); background: rgba(255, 107, 91, .1); }
+/* A phone on its side: the sheet runs the screen's full height at the side. */
+@media (max-height: 500px) {
+  .viewer.phone #moreMenu.set-panel { top: calc(env(safe-area-inset-top) + 8px); bottom: calc(env(safe-area-inset-bottom) + 8px); }
+}
+.panel-quality { grid-column: 1 / -1; display: grid; grid-template-columns: repeat(3, 1fr); gap: 4px; padding: 4px; border-radius: 14px; background: rgba(255, 255, 255, .06); border: 1px solid rgba(255, 255, 255, .1); }
+.panel-quality button { min-height: 44px; border: 0; border-radius: 10px; background: none; color: #c9d1de; font: inherit; font-weight: 700; font-size: .95rem; cursor: pointer; }
+.panel-quality button[aria-pressed="true"] { background: #2dd4bf; color: #04201d; }
+/* A faint edge keeps the icon's shape on the dark page. */
+body.connect .brand img, body.connect .install img { border-radius: 23%; box-shadow: 0 0 0 1px rgba(255, 255, 255, .16); }
+
+/* Settings > Controls (viewer/controls-editor.js). */
+.user-hidden { display: none !important; }
+.controls-editor { gap: 10px; }
+.ce-tabs { flex: none; display: flex; gap: 4px; padding: 4px; border-radius: 12px; background: rgba(255, 255, 255, .06); overflow-x: auto; scrollbar-width: none; }
+.ce-tabs::-webkit-scrollbar { display: none; }
+.ce-tabs [role=tab] {
+  flex: 1 0 auto; min-height: 40px; padding: 6px 12px; border: 0; border-radius: 9px; background: none; color: #c9d1de;
+  font: inherit; font-weight: 700; cursor: pointer;
+}
+.ce-tabs [role=tab][hidden] { display: none; }
+.ce-tabs [role=tab][aria-selected="true"] { background: #2dd4bf; color: #04201d; }
+.ce-pane { display: flex; flex-direction: column; gap: 8px; }
+.ce-pane[hidden] { display: none; }
+.ce-pane h3 { margin: 8px 0 0; font-size: .95rem; color: #2dd4bf; }
+.ce-rows { display: flex; flex-direction: column; gap: 6px; }
+.ce-row { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.3fr); align-items: center; gap: 6px 12px; padding: 6px 0; border-bottom: 1px solid rgba(255, 255, 255, .07); }
+.ce-row.changed .ce-name::after { content: " •"; color: #2dd4bf; }
+.ce-name { font-weight: 600; }
+.ce-select { min-width: 0; width: 100%; min-height: 42px; padding: 6px 10px; border-radius: 10px; border: 1px solid rgba(255, 255, 255, .16); background-color: rgba(255, 255, 255, .08); color: #eef2f8; font: inherit; }
+.ce-select optgroup, .ce-select option { background: #161a21; }
+.ce-also { grid-column: 1 / -1; margin: 0; }
+.ce-link { border: 0; padding: 0; background: none; color: #5eead4; font: inherit; text-decoration: underline; cursor: pointer; }
+.ce-hotkey { grid-template-columns: auto minmax(0, 1fr) auto; }
+.ce-combo { min-width: 64px; padding: 6px 10px; border-radius: 8px; border: 1px solid rgba(255, 255, 255, .2); background: rgba(255, 255, 255, .06); font: inherit; font-weight: 700; text-align: center; }
+.ce-note { margin: 0; color: #5eead4; }
+.ce-list { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 2px 12px; }
+.ce-order { display: flex; align-items: center; gap: 4px; }
+.ce-order .ke-item { flex: 1; min-width: 0; }
+.ce-tile-name { color: inherit !important; font-size: 1rem !important; }
+.ce-move { flex: none; width: 34px; height: 34px; border-radius: 8px; border: 1px solid rgba(255, 255, 255, .14); background: rgba(255, 255, 255, .06); color: inherit; font-size: 1rem; cursor: pointer; }
+.ce-move:disabled { opacity: .3; cursor: default; }
+.ce-code { font-family: var(--mono); font-size: .8rem; word-break: break-all; }
+.ce-label { font-weight: 600; margin-top: 6px; }
+@media (max-width: 480px) { .ce-row { grid-template-columns: 1fr; } .ce-hotkey { grid-template-columns: auto minmax(0, 1fr) auto; } }
+
+/* Gestures and shortcuts (viewer/help-ui.js): what does what, from the controls as they are. */
+.help-sheet { gap: 10px; }
+.help-body { display: grid; align-content: start; gap: 14px; overflow: auto; min-height: 0; flex: 1 1 auto; }
+.help-sec h3 { margin: 0 0 4px; font-size: .95rem; color: #5eead4; }
+.help-sec dl { margin: 0; display: grid; }
+.help-sec dl > div { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.4fr); gap: 4px 14px; padding: 7px 0; border-bottom: 1px solid rgba(255, 255, 255, .07); }
+.help-sec dt { font-weight: 600; }
+.help-sec dd { margin: 0; color: #c4cad4; }
+.help-foot { display: flex; flex-wrap: wrap; gap: 8px; }
+@media (max-width: 480px) { .help-sec dl > div { grid-template-columns: 1fr; gap: 0; padding: 6px 0; } .help-sec dd { font-size: .92rem; } }
+
+/* The first-run cards (viewer/help-ui.js) */
+.intro {
+  position: absolute; inset: 0; z-index: 6; display: grid; place-items: center; background: rgba(5, 8, 16, .62);
+  padding: calc(env(safe-area-inset-top) + 16px) calc(env(safe-area-inset-right) + 16px) calc(env(safe-area-inset-bottom) + 16px) calc(env(safe-area-inset-left) + 16px);
+}
+.intro[hidden] { display: none; }
+.intro-card {
+  width: min(380px, 100%); max-height: 100%; overflow: auto; display: grid; gap: 10px; padding: 22px 22px 18px;
+  background: #161a21; border: 1px solid #2a303b; border-radius: 20px; box-shadow: 0 18px 50px rgba(0, 0, 0, .55); color: #eef2f8;
+}
+.intro-art { width: 64px; height: 64px; border-radius: 18px; background: #1e232c; color: #2dd4bf; display: grid; place-items: center; }
+.intro-art.bird { color: var(--bird-good); }
+.intro-art.bird svg { width: 54px; height: 25px; fill: currentColor; filter: drop-shadow(0 0 5px var(--bird-good-glow)); }
+.intro-art .beak { fill: var(--bird-beak); }
+.intro-art .eye { fill: var(--bird-eye); }
+.intro-card h2 { margin: 4px 0 0; font-size: 1.3rem; line-height: 1.25; }
+.intro-card p { margin: 0; color: #c4cad4; line-height: 1.5; }
+.intro-dots { display: flex; gap: 6px; margin-top: 4px; }
+.intro-dots i { width: 7px; height: 7px; border-radius: 50%; background: #2a303b; }
+.intro-dots i.on { background: #2dd4bf; width: 18px; border-radius: 4px; }
+.intro-btns { display: flex; justify-content: flex-end; gap: 8px; margin-top: 4px; }
+.intro-btns .btn.primary { min-width: 104px; min-height: 44px; }
+@media (prefers-reduced-motion: no-preference) {
+  .intro:not([hidden]) .intro-card { animation: intro-in .28s ease-out; }
+  @keyframes intro-in { from { opacity: 0; transform: translateY(12px) scale(.98); } to { opacity: 1; transform: none; } }
+}

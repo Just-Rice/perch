@@ -251,6 +251,61 @@ function afterTwoLosses({ clean = 0, early, with41, rtt }) {
   return top;
 }
 
+// One big picture queues for a moment, and the browser's estimate falls to 461 kbit/s and rises 3% a second from there.
+// `cap`: what the link carries from then on. The target at its lowest, and second by second.
+function afterBigPicture(cap) {
+  const clock = fakeClock();
+  let sent = 0, got = 0;
+  const b = new BitrateController({ preset: P.balanced, now: clock.now, sentKbps: () => sent, receivedKbps: () => got });
+  clock.tick(5000);
+  b.noteRtt(0.04);
+  const went = [];
+  let remb = 461, queue = 0;
+  for (let s = 0; s < 12; s++) {
+    sent = b.target * 0.9;
+    got = s ? Math.min(sent, cap) : sent; // (the reports tell of the second before)
+    queue = s === 0 ? 90 : Math.min(400, Math.max(0, (sent - cap) / cap * 1000));
+    for (let half = 0; half < 2; half++) { // (the reports and the estimate come about twice a second)
+      clock.tick(505);
+      b.onReport({ fractionLost: 0, rtt: 0.04 + queue / 1000 });
+      b.onRemb(Math.round(remb) * 1000);
+      remb *= 1.015;
+    }
+    went.push(b.target);
+  }
+  return went;
+}
+
+test('bitrate: after one big picture, an estimate far below what arrives doesn\'t take the target to the floor', () => {
+  // A 10 Mbit/s link, real Windows, December 2026: 5218 -> 2609 -> 1305 -> 653 -> 459 -> 217, 640x360, half a minute to come back.
+  const went = afterBigPicture(10000);
+  assert.ok(Math.min(...went) >= P.balanced.kbps * 0.45, `lowest ${Math.min(...went)}: ${went}`);
+  assert.ok(went.at(-1) >= P.balanced.kbps * 0.9, `back within 12 s: ${went}`);
+});
+
+test('bitrate: a link that really got that slow is still followed down', () => {
+  const went = afterBigPicture(500);
+  assert.ok(went.findIndex(k => k <= 600) >= 0 && went.findIndex(k => k <= 600) <= 5, `within 6 s: ${went}`);
+});
+
+test('bitrate: an estimate still rising to meet a screen that began to move is no reason to cut; one that falls is', () => {
+  // Traced on real Windows with no limit on the link: calm, then all of the screen moving, one slow round trip.
+  const clock = fakeClock();
+  let sent = 2500;
+  const b = new BitrateController({ preset: P.balanced, now: clock.now, sentKbps: () => sent, receivedKbps: () => sent });
+  let remb = 2300;
+  const step = rtt => { clock.tick(650); b.onReport({ fractionLost: 0, rtt }); b.onRemb(remb * 1000); };
+  for (let i = 0; i < 10; i++) { step(0.005); remb *= 1.02; }
+  const before = b.target;
+  sent = 7000;
+  for (const rtt of [0.005, 0.062, 0.041, 0.037, 0.045, 0.02, 0.005]) { step(rtt); remb *= 1.05; }
+  assert.ok(remb < before * 0.9, `still far below: ${remb}`);
+  assert.ok(b.target >= before, `not cut: ${before} to ${b.target}`);
+  remb = 2500; // now it falls: the link
+  step(0.05); step(0.06);
+  assert.ok(b.target < before * 0.8, `cut: ${b.target}`);
+});
+
 test('bitrate: a link full from the first second keeps the ceiling found, though its round trips show no queue', () => {
   for (const when of [{ rtt: 0.27 }, { with41: 0.275, rtt: 0.275 }, { early: 0.27, with41: 0.275, rtt: 0.11 }]) {
     const top = afterTwoLosses(when);
@@ -840,6 +895,7 @@ test('sender: nothing before start, waits for a keyframe, throttles keyframe req
   await new Promise(r => setTimeout(r, 50));
   assert.ok(video.sent.length > 0);
   assert.ok(video.sent.at(-1).header.marker);
+  assert.deepEqual([m.totals.encoded, m.totals.videoFrames], [3, 1], 'frames skipped before a keyframe are counted as encoded, not sent');
   const seqs = video.sent.map(p => p.header.sequenceNumber);
   assert.ok(seqs.every((s, i) => i === 0 || s === ((seqs[i - 1] + 1) & 0xffff)), 'sequence numbers follow on');
   m.pushAudio({ ptsUs: 1000000, data: Buffer.alloc(80) });
@@ -1131,6 +1187,25 @@ test('frame rate: up to 60 only after a few readings with room to spare, back to
   assert.equal(g.fps, 30);
   for (let i = 0; i < 4; i++) g.update(2000, 0);
   assert.equal(g.fps, 60);
+});
+
+test('frame rate: a clean link goes to 60 with the bitrate a big picture needs, no margin; the relay\'s floor keeps its margin', async () => {
+  const { FpsGovernor } = await import('../src/media.mjs');
+  // A Mac viewer's 2560-pixel picture on Balanced (6 Mbit/s): 4000 kbit/s at 30, so 6000 at 60 (host.log, December 2026).
+  const g = new FpsGovernor({ min: 30, max: 60 });
+  g.set(30, 60);
+  assert.equal(g.update(6000, 4000), undefined, 'a link that ran out still wants the margin (7800)');
+  assert.equal(g.fps, 30);
+  assert.equal(g.update(6000, 4000, true), 60, 'a clean one: at once');
+  assert.equal(g.update(6000, 4000, true), undefined, 'and stays');
+  assert.equal(g.update(5900, 4000), undefined);
+  assert.equal(g.update(5900, 4000), 30, 'back to 30 once the link is short of it, as before');
+  // Over the relay the floor (3 Mbit/s) decides for a small picture: its margin stays, clean or not.
+  const r = new FpsGovernor({ min: 30, max: 60, floor: 3000 });
+  r.set(30, 60);
+  assert.equal(r.update(3000, 900, true), undefined);
+  assert.equal(r.update(3800, 900, true), undefined);
+  assert.equal(r.update(3900, 900, true), 60);
 });
 
 test('bitrate over the relay: a queue on a still screen is not the link running out, and is not remembered as it', () => {
@@ -1548,6 +1623,18 @@ test('picture size: pictures too heavy to move at all give way too, though they 
   }
 });
 
+test('picture size: straight to a size that moves, and the ones too big for it are not tried again', () => {
+  // Real Windows, the whole screen moving on a 4 Mbit/s link: 1600, 1280, 960 and 640 took four seconds each.
+  const g = new ResolutionGovernor();
+  assert.equal(g.update(1306, 1600, { kbps: 1606, fps: 2 }), undefined, 'one reading says little');
+  assert.equal(g.update(1306, 1600, { kbps: 1606, fps: 3 }), 640);
+  for (let i = 0; i < 30; i++) assert.equal(g.update(1600, 1600, { kbps: 1500, fps: 20 }), undefined, 'and stays there');
+  // The better of the two readings counts, and one size down is enough for one that nearly moves.
+  const near = new ResolutionGovernor();
+  near.update(3240, 1920, { kbps: 3000, fps: 9 });
+  assert.equal(near.update(3240, 1920, { kbps: 3000, fps: 2 }), 1600);
+});
+
 test('picture size: a size that hardly moves on a full link gives way to the next one down, and comes back', () => {
   const g = new ResolutionGovernor();
   const full = fps => ({ kbps: 860, fps });
@@ -1627,4 +1714,29 @@ test('bitrate: a picture tried on a still screen settles a guess at where the li
   assert.equal(b.target, 3000, 'no higher than where a session with nothing remembered starts');
   assert.equal(b.unsure, false);
   assert.equal(b.noteTried(20000, 3000), false, 'nothing left to settle');
+});
+
+test('over the relay: a limit found on little evidence is tried again soon, then ever less often; a sure one is remembered for two minutes', () => {
+  const run = ({ rtt, got }) => {
+    const clock = fakeClock();
+    let out = 6000;
+    const b = new BitrateController({ preset: P.balanced, now: clock.now, sentKbps: () => out, deliveredKbps: () => out * got });
+    b.target = 6000;
+    const until = [];
+    for (let k = 0; k < 6; k++) {
+      for (let i = 0; i < 4; i++) { clock.tick(500); b.onReport({ fractionLost: 0, rtt: 0.05 }); }
+      b.target = 6000;
+      out = 6000;
+      for (let i = 0; i < 3; i++) { clock.tick(500); b.onReport({ fractionLost: 0, rtt }); }
+      assert.ok(b.target < 6000, 'cut');
+      const t = clock.now();
+      while (b._knowsCeiling(clock.now())) clock.tick(500);
+      until.push(Math.round((clock.now() - t) / 1000));
+    }
+    return until;
+  };
+  const weak = run({ rtt: 0.12, got: 1 }); // 70 ms late, and all of it arriving
+  assert.ok(weak[0] <= 10 && weak[1] > weak[0] * 1.5 && weak[2] > weak[1] * 1.5, `${weak}`);
+  assert.ok(weak.at(-1) >= 115 && weak.at(-1) <= 120, `no longer than any other: ${weak}`);
+  for (const sure of [{ rtt: 0.12, got: 0.6 }, { rtt: 0.25, got: 1 }]) assert.ok(run(sure).every(s => s >= 115), `${JSON.stringify(sure)}: ${run(sure)}`);
 });

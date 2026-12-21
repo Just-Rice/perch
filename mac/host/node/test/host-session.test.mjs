@@ -1394,6 +1394,62 @@ test('what the viewer showed goes in the log as one line, at most every 10 s, an
   ]);
 });
 
+test('over the relay, the line says whether the viewer hears the sound', async () => {
+  const { Session } = await import('../src/session.mjs');
+  const lines = [];
+  const s = { now: () => 0, log: { info: m => lines.push(m) } };
+  const seen = (at, msg) => { s.now = () => at; Session.prototype._seen.call(s, { t: 'seen', s: 20, fps: 30, kbps: 900, ...msg }); };
+  seen(0, { snd: 'on', sndN: 1000 });
+  seen(20000, { snd: 'paused' });
+  seen(40000, { snd: 'none' });
+  seen(60000, { snd: 'muted' });
+  seen(80000, { snd: '<b>loud</b>', sndN: -1 });
+  seen(100000, { snd: 'on', sndN: 50, sndW: true });
+  seen(120000, { snd: 'on', sndN: 50, sndW: 'yes' });
+  assert.deepEqual(lines.map(l => l.replace('viewer showed (20 s): 30 fps, 900 kbit/s', '')), [
+    ', sound playing (1000 packets)',
+    ', sound paused by the browser until a tap',
+    ', no sound: this browser can\'t decode it',
+    ', sound muted in the viewer',
+    '',
+    ', sound playing (50 packets, decoded by the page)',
+    ', sound playing (50 packets)',
+  ]);
+});
+
+test('the line about what the viewer showed says how many frames were sent in the same stretch', async () => {
+  const { Session } = await import('../src/session.mjs');
+  const lines = [];
+  const s = { now: () => 0, log: { info: m => lines.push(m) }, media: { totals: { videoFrames: 100 } } };
+  const seen = (t, frames, fps) => { s.now = () => t; s.media.totals.videoFrames = frames; Session.prototype._seen.call(s, { t: 'seen', s: 20, fps, kbps: 900 }); };
+  seen(0, 100, 30);      // nothing to compare with yet
+  seen(20000, 1300, 41); // 1200 in 20 s
+  seen(45000, 1800, 20); // 500 in 25 s
+  assert.deepEqual(lines, [
+    'viewer showed (20 s): 30 fps, 900 kbit/s',
+    'viewer showed (20 s): 41 fps, 900 kbit/s, 60.0 sent a second',
+    'viewer showed (20 s): 20 fps, 900 kbit/s, 20.0 sent a second',
+  ]);
+});
+
+test('the line about what the viewer showed says how many frames the encoder gave, when some were not sent', async () => {
+  const { Session } = await import('../src/session.mjs');
+  const lines = [];
+  const s = { now: () => 0, log: { info: m => lines.push(m) }, media: { totals: { videoFrames: 0, encoded: 0 } } };
+  const seen = (t, frames, encoded, fps) => {
+    s.now = () => t; s.media.totals.videoFrames = frames; s.media.totals.encoded = encoded;
+    Session.prototype._seen.call(s, { t: 'seen', s: 20, fps, kbps: 900 });
+  };
+  seen(0, 0, 0, 30);
+  seen(20000, 660, 1200, 33);  // 540 dropped on this side
+  seen(40000, 1320, 1865, 33); // 5 not sent in 20 s: under one every two seconds, not worth a word
+  assert.deepEqual(lines, [
+    'viewer showed (20 s): 30 fps, 900 kbit/s',
+    'viewer showed (20 s): 33 fps, 900 kbit/s, 33.0 sent a second of 60.0 encoded',
+    'viewer showed (20 s): 33 fps, 900 kbit/s, 33.0 sent a second',
+  ]);
+});
+
 test('pauses in the screen itself are told apart from freezes', async () => {
   const { Session } = await import('../src/session.mjs');
   const { ScreenPauses } = await import('../src/media.mjs');

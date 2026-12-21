@@ -108,7 +108,8 @@ jobs:
       - name: Website, host and the real roost.exe end to end
         shell: bash
         run: |
-          run() { node --test --test-concurrency=1 --test-timeout=180000 tests/e2e/app.test.mjs; }
+          T=; command -v timeout >/dev/null && T="timeout 600"   # a run that hangs never gets to its retry
+          run() { $T node --test --test-concurrency=1 --test-timeout=180000 tests/e2e/app.test.mjs; }
           run || { echo "::warning::app end-to-end test failed once; retrying"; run; }
       - name: A real session (this machine's own screen and sound, the tray and the curtain); Roost must outlive it
         shell: bash
@@ -156,3 +157,125 @@ jobs:
         run: |
           node --test --test-concurrency=1 --test-timeout=180000 host/test/setup-browser.test.mjs \
             host/test/chrome-smoke.test.mjs tests/site/*.browser.test.mjs
+
+  # Roost-Setup.exe, built as a release builds it from this run's roost.exe for both processors, then installed
+  # silently on a clean Windows, checked, and uninstalled. Kept with this run's results, to try before a release.
+  installer:
+    needs: app
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: '24'
+      - uses: actions/download-artifact@v4
+        with:
+          name: roost-x64
+          path: windows/ci-exe/x64
+      - uses: actions/download-artifact@v4
+        with:
+          name: roost-arm64
+          path: windows/ci-exe/arm64
+      - run: npm ci
+        working-directory: windows/host
+      - name: Build Roost-Setup.exe
+        shell: pwsh
+        run: |
+          ./scripts/package.ps1 -Arch x64 -Exe ci-exe/x64/roost.exe
+          ./scripts/package.ps1 -Arch arm64 -Exe ci-exe/arm64/roost.exe
+          ./scripts/make-installer.ps1 -X64Dir dist/stage-x64/Roost -Arm64Dir dist/stage-arm64/Roost
+      - name: Install it silently, check what it put in place, and uninstall it
+        shell: pwsh
+        run: |
+          $version = (Get-Content host/package.json -Raw | ConvertFrom-Json).version
+          $app = Join-Path $env:LOCALAPPDATA 'Programs\Roost'
+          $runKey = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run'
+          $uninstKey = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\Roost_is1'
+          $p = Start-Process dist/Roost-Setup.exe -ArgumentList '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', '/LOG=setup.log' -Wait -PassThru
+          if ($p.ExitCode -ne 0) { Get-Content setup.log; throw "Setup exited with $($p.ExitCode)" }
+          foreach ($f in 'roost.exe', 'node\node.exe', 'host', 'install.ps1', 'uninstall.ps1', 'VERSION') {
+            if (-not (Test-Path (Join-Path $app $f))) { throw "missing after install: $f" }
+          }
+          $inside = (Get-Content (Join-Path $app 'VERSION') -Raw).Trim()
+          if ($inside -ne $version) { throw "installed VERSION says $inside, not $version" }
+          # The x64 build on this x64 runner (the ARM64 one would not start here).
+          $exeHash = (Get-FileHash (Join-Path $app 'roost.exe')).Hash
+          if ($exeHash -ne (Get-FileHash ci-exe/x64/roost.exe).Hash) { throw 'installed roost.exe is not the x64 build' }
+          $run = (Get-Item $runKey).GetValue('Roost')
+          if ($run -ne ('"' + (Join-Path $app 'roost.exe') + '" --startup')) { throw "Run key is '$run'" }
+          $entry = Get-ItemProperty $uninstKey
+          if ($entry.DisplayVersion -ne $version) { throw "Settings > Apps shows version $($entry.DisplayVersion)" }
+          if (-not (Test-Path "$env:APPDATA\Microsoft\Windows\Start Menu\Programs\Roost.lnk")) { throw 'no Start menu shortcut' }
+          "Installed Roost $version in $app"
+
+          $uninstaller = ($entry.UninstallString -replace '^"([^"]+)".*$', '$1')
+          Start-Process $uninstaller -ArgumentList '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART' -Wait
+          # The uninstaller hands over to a copy of itself in Temp, so wait for the folder to go.
+          $deadline = (Get-Date).AddSeconds(60)
+          while ((Test-Path $app) -and (Get-Date) -lt $deadline) { Start-Sleep -Seconds 1 }
+          if (Test-Path $app) { throw "$app is still there after uninstalling" }
+          if ((Get-Item $runKey).GetValue('Roost', $null)) { throw 'Run key still there after uninstalling' }
+          if (Test-Path $uninstKey) { throw 'still listed in Settings > Apps after uninstalling' }
+          'Uninstalled cleanly'
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Roost-Setup-unsigned
+          path: windows/dist/Roost-Setup.exe
+          retention-days: 14
+
+  # install.ps1 as Roost's Update runs it (-Update, hidden), against the published releases: an older Roost first, then
+  # two updates at once, as two clicks on Update make. One installs the latest and says so in update-result.txt; the
+  # other stops at once instead of unpacking over it.
+  install-script:
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v5
+      - name: Both scripts parse
+        shell: powershell
+        run: |
+          foreach ($f in 'site/install.ps1', 'site/uninstall.ps1') {
+            $errs = $null
+            [System.Management.Automation.Language.Parser]::ParseFile((Resolve-Path $f).Path, [ref]$null, [ref]$errs) | Out-Null
+            if ($errs) { $errs | ForEach-Object { $_.ToString() }; throw "$f doesn't parse" }
+          }
+          'both parse'
+      - name: An older Roost, then two updates at once
+        shell: powershell
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $script = (Resolve-Path 'site/install.ps1').Path
+          $dir = Join-Path $env:RUNNER_TEMP 'RoostTest\Roost'
+          $result = Join-Path $env:LOCALAPPDATA 'Roost\update-result.txt'
+          $tags = @(gh release list -R $env:GITHUB_REPOSITORY -L 30 --exclude-drafts --exclude-pre-releases --json tagName -q '.[].tagName' | Where-Object { $_ -like 'windows-v*' })
+          if ($tags.Count -lt 2) { throw 'need two Roost releases' }
+          $latest = $tags[0] -replace '^windows-v', ''
+          $older = $tags[1] -replace '^windows-v', ''
+          "latest $latest, older $older"
+
+          $env:ROOST_VERSION = $older
+          & powershell -NoProfile -ExecutionPolicy Bypass -File $script -NoStart -Dir $dir
+          Remove-Item Env:ROOST_VERSION
+          $v = (Get-Content (Join-Path $dir 'VERSION') -Raw).Trim()
+          if ($v -ne $older) { throw "installed $v, not $older" }
+
+          if (Test-Path $result) { Remove-Item $result }
+          $first = Start-Process powershell -PassThru -NoNewWindow -ArgumentList '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', "`"$script`"", '-Update', '-NoStart', '-Dir', "`"$dir`""
+          Start-Sleep -Seconds 4
+          $second = & powershell -NoProfile -ExecutionPolicy Bypass -File $script -Update -NoStart -Dir $dir *>&1 | Out-String
+          "second: $second"
+          if ($second -notmatch 'another Roost install is already running') { throw 'the second update did not stop for the first' }
+          $first.WaitForExit()
+
+          $v = (Get-Content (Join-Path $dir 'VERSION') -Raw).Trim()
+          if ($v -ne $latest) { throw "after updating: $v, not $latest" }
+          if (-not (Test-Path $result)) { throw 'no update-result.txt' }
+          $said = (Get-Content $result -Raw).Trim()
+          "update-result.txt: $said"
+          if ($said -ne "installed $latest") { throw "update-result.txt says '$said'" }
+          if (Test-Path ($dir + '.new')) { throw 'the unpacked copy was left behind' }
+          'two updates at once: one installed, the other stopped'
+          exit 0  # the refused second run left exit code 1 behind, as it should

@@ -205,6 +205,37 @@ test('signing in again over the relay: the pinned Mac’s signed offer, passkey,
   assert.deepEqual(page.problems(), []);
 });
 
+test('a browser with no Opus decoder of its own (an iPhone’s): the page decodes the relay’s sound itself', { skip }, async () => {
+  // Safari has no WebCodecs AudioDecoder for Opus, so over the relay an iPhone heard nothing (December 2026).
+  const page = await openPage(stack, null, { name: 'relay-no-audiodecoder' });
+  await page.send('Page.addScriptToEvaluateOnNewDocument', { source: 'delete globalThis.AudioDecoder;' });
+  await page.goto(`${stack.base}connect.html?${testParams()}`);
+  assert.equal(await page.eval(`typeof AudioDecoder`), 'undefined');
+  await page.waitScreen('home');
+  await page.click('#macList button');
+  await page.waitScreen(['code', 'passkey'], { timeoutMs: 20000 });
+  if ((await page.screen()) === 'passkey') await page.click('#btnPasskeyGo');
+  await enterCode(page);
+  await assertPlaying(page);
+  assert.equal(await page.eval(`window.__perch.conn.via`), 'relay');
+  assert.equal(await page.eval(`!!window.__perch.conn.media.audio.opus`), true, 'the page’s own decoder');
+  // Decoded sound is queued to play, not only counted.
+  await page.waitFor(`(a => a.waiting.length > 0 && a.playAt > a.ac.currentTime)(window.__perch.conn.media.audio)`,
+    { what: 'decoded sound queued to play' });
+  // The stand-in Mac's test sound, as decoded here: not silence.
+  const heard = await page.eval(`(async () => {
+    const m = window.__perch.conn.media, play = m._playPlanes.bind(m); let peak = 0;
+    m._playPlanes = (planes, rate) => { for (const p of planes) for (const v of p) peak = Math.max(peak, Math.abs(v)); return play(planes, rate); };
+    await new Promise(r => setTimeout(r, 1000));
+    m._playPlanes = play;
+    return peak;
+  })()`);
+  assert.ok(heard > 0.01, `the decoded sound isn’t silent (peak ${heard})`);
+  await page.click('#tbBye');
+  await app.waitFor(async () => !(await app.call('state')).session, { what: 'session over' });
+  assert.deepEqual(page.problems(), []);
+});
+
 test('the relay is a rendezvous broker: Perch’s own MQTT client meets there, on Perch’s topics only', { skip }, async () => {
   const url = relayBroker(relayUrl);
   const a = new MqttClient(url), b = new MqttClient(url);
@@ -367,10 +398,14 @@ async function signInThrough(netem, name) {
     await page.waitFor(`document.getElementById('video').videoWidth > 16`, { timeoutMs: 15000, what: 'the picture' });
     const ms = Date.now() - t0;
     const via = await page.eval(`window.__perch.conn.via`);
+    const linkMs = await page.eval(`window.__perch.conn.linkMs ?? null`);
     const transport = (await mac.call('state')).session?.transport;
+    // A direct attempt given up before the relay: how the Mac ended it, and how long after its hello.
+    const m = /never connected directly \((\w+), ([\d.]+) s after the hello\)/.exec(mac.log);
+    const gaveUp = m ? { reason: m[1], s: Number(m[2]) } : null;
     await page.click('#tbBye');
     await mac.waitFor(async () => !(await mac.call('state')).session, { what: 'session over' });
-    return { ms, via, transport };
+    return { ms, via, transport, gaveUp, linkMs };
   } finally {
     await mac.stop();
     ownRelay.proc.kill();
@@ -389,12 +424,19 @@ test('a direct path that hears nothing back: by the relay in about 5 s, not 20',
   assert.equal(r.via, 'relay', 'the viewer went by the relay');
   assert.equal(r.transport, 'relay');
   assert.ok(r.ms < 10000, `${r.ms} ms to the picture (before: 20.7 s, the hi's 20 s wait, then the relay)`);
+  // The page told the Mac it gave up on the direct attempt, which then stopped holding a place among the sign-ins it
+  // lets wait (before: until the sign-in's 2 minutes ran out, host.log December 2026).
+  t.diagnostic(`the direct attempt ended: ${JSON.stringify(r.gaveUp)}`);
+  assert.equal(r.gaveUp?.reason, 'cancelled', 'ended because the page said so');
+  assert.ok(r.gaveUp.s < 10, `${r.gaveUp.s} s after its hello`);
 });
 
 // ...but a slow direct path that works stays direct: 150 ms each way and jitter, the Mac's relay there all the same.
 test('a slow direct path that works stays direct, though the Mac has a relay', { skip: skip || !!DEPLOYED }, async (t) => {
   const r = await signInThrough('delay=150,jitter=60', 'slowpath');
-  t.diagnostic(`slow direct path: ${r.ms} ms from the password to the picture, ${r.via}`);
+  t.diagnostic(`slow direct path: ${r.ms} ms from the password to the picture, ${r.via}; link up ${r.linkMs} ms after the answer`);
   assert.equal(r.via, 'webrtc', 'direct');
+  // Well inside the 2 s a direct attempt gets where the last one from here heard nothing back (deadpath.js).
+  assert.ok(r.linkMs < 1000, `link up ${r.linkMs} ms after the answer`);
   assert.equal(r.transport, 'webrtc');
 });

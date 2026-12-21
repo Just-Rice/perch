@@ -19,6 +19,8 @@ export function defaultPrefs({ apple = false } = {}) {
     lastView: null,
     // When this browser's network last looked blocked to direct connections (ms since 1970), or 0 (connection.js).
     netBlocked: 0,
+    // When a direct attempt from this browser last heard nothing back (ms since 1970), or 0 (connection.js deadBefore).
+    directDead: 0,
     captureOnClick: false, hideCursor: false, touchpad: false,
     updateNoted: '', // the newer Roost for the PC last offered over the picture ("1.2.3", "1.2.3 restart"): once each
     kbdNoted: false, // the phone's keyboard button has been pointed out, or used: not pointed out again
@@ -33,6 +35,10 @@ export function defaultPrefs({ apple = false } = {}) {
     mouseSpeed: 1, // a captured mouse: how far it moves the PC's pointer (0.2 to 2, 1 = as on this screen)
   };
 }
+
+// Kept for this visit only, never saved: sound switched off stayed off on every visit after, without a word, and to
+// the person it looked as if sound had stopped working (December 2026). Each visit starts with sound on.
+export const VISIT_ONLY = ['muted'];
 
 export class Prefs {
   constructor({ storage = safeStorage(), apple = false } = {}) {
@@ -52,6 +58,7 @@ export class Prefs {
         const lr = saved.linkRoom;
         if (lr && Number.isFinite(lr.kbps) && lr.kbps > 0 && typeof lr.via === 'string' && Number.isFinite(lr.at)) this.values.linkRoom = { kbps: lr.kbps, via: lr.via, at: lr.at };
         if (Number.isFinite(saved.netBlocked) && saved.netBlocked >= 0) this.values.netBlocked = saved.netBlocked;
+        if (Number.isFinite(saved.directDead) && saved.directDead >= 0) this.values.directDead = saved.directDead;
         const br = saved.backupRelay;
         if (br && typeof br.name === 'string' && typeof br.relay === 'string') this.values.backupRelay = { name: br.name.slice(0, 40), relay: br.relay.slice(0, 200) };
         if (typeof saved.updateNoted === 'string') this.values.updateNoted = saved.updateNoted.slice(0, 48);
@@ -68,11 +75,19 @@ export class Prefs {
         if (Number.isFinite(saved.mouseSpeed)) this.values.mouseSpeed = Math.min(2, Math.max(0.2, saved.mouseSpeed));
       }
     } catch { /* keep the defaults */ }
+    for (const k of VISIT_ONLY) { delete this.chosen[k]; this.values[k] = defaultPrefs({ apple })[k]; }
   }
   get(k) { return this.values[k]; }
+
+  // What is written to storage: everything chosen but VISIT_ONLY.
+  _saved() {
+    const out = { ...this.chosen };
+    for (const k of VISIT_ONLY) delete out[k];
+    return out;
+  }
   set(k, v) {
     this.values[k] = v;
     this.chosen[k] = v;
-    try { this.storage.setItem(PREFS_KEY, JSON.stringify(this.chosen)); } catch { /* not remembered, that's all */ }
+    try { this.storage.setItem(PREFS_KEY, JSON.stringify(this._saved())); } catch { /* not remembered, that's all */ }
   }
 }

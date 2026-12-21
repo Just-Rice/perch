@@ -63,6 +63,12 @@ export const STEADY_LOSS = 0.08;
 export const STEADY_LOSS_MS = 3000;
 // How long the bitrate where the link last ran out is remembered (see BitrateController).
 export const CEILING_MEMORY_MS = 120000;
+// Over the relay, a ceiling found on little evidence (a queue under WEAK_QUEUE_MS with all that was sent arriving: as often the
+// link's unevenness) is tried again after this long, then twice as long each time up to the above. Remembered for the two
+// minutes at once, it left sessions with no limit on the link at 4 to 5 Mbit/s where others, alike, reached 12
+// (tests/e2e/latency.bench.mjs, PERCH_BENCH_RELAY=0,25,40, December 2026).
+const WEAK_CEILING_MS = 10000;
+const WEAK_QUEUE_MS = 100;
 const PROVEN_SHARE = 0.7; // see noteProven
 const MEASURED_SHARE = 0.8; // see noteMeasured
 const ROOM_SHARE = 0.75, ROOM_STEP = 1.5; // see noteRoom
@@ -123,6 +129,7 @@ export const STALL_MS = 450;
 // was sent in one. Below CARRIES of it, it is the link, cut for in full. (Except the first time: nothing is known yet.)
 const CARRIES_OVER_MS = 10000;
 const CARRIES = 0.6;
+const GOT_ALL = 0.9; // of what is due, acked: the link kept none of it back (_gotThrough)
 // The first time, it shows soon after: what waited behind a stall arrives all at once. Still queueing SOFT_CHECK_MS after a
 // soft cut, with data getting through again and far less of it than was sent: the link, cut for then and not at the next
 // queue, six seconds of five times too much later.
@@ -150,6 +157,8 @@ const NOISE_REST_MS = 15000;
 const HOLD_NOTE_MS = 10000; // a busy picture held below the preset's bitrate this long is noted in host.log
 // An estimate at least this share of what is going out may just be the browser's own back-off echoing our rate.
 const REMB_ECHO = 0.75;
+// An estimate that fell within this long is news about the link, though it has begun to rise again.
+const REMB_FELL_MS = 3000;
 
 const randomU32 = () => Math.floor(Math.random() * U32);
 const randomU16 = () => Math.floor(Math.random() * 65536);
@@ -175,8 +184,8 @@ export class BitrateController {
   // sentKbps: what is actually going out right now (measured), or null when unknown. deliveredKbps: what the viewer
   // says it got (the Worker relay's acks), or null: while packets queue, that is the link's speed.
   constructor({ preset = QUALITY[DEFAULT_QUALITY], now = () => Date.now(), onTarget = () => {}, sentKbps = () => null,
-    deliveredKbps = () => null, receivedKbps = () => null, startAt = 0, onHold = () => {}, holdingBack = () => false,
-    offeredKbps = () => null, stalled = () => false, floor = FLOOR_KBPS } = {}) {
+    deliveredKbps = () => null, dueKbps = () => null, provenKbps = () => null, receivedKbps = () => null, startAt = 0,
+    onHold = () => {}, holdingBack = () => false, offeredKbps = () => null, stalled = () => false, floor = FLOOR_KBPS } = {}) {
     this.now = now;
     this.floor = floor;     // never below this
     // offeredKbps: what the encoder gave to be sent over the last second, frames dropped included (the relay's), or null.
@@ -186,6 +195,8 @@ export class BitrateController {
     // receivedKbps: what the browser's reports say arrived over WebRTC (packets received times their size), or null.
     // Used as deliveredKbps is for where the link ran out, but not as a measured ceiling to be held under (the relay's).
     this.receivedKbps = receivedKbps;
+    this.provenKbps = provenKbps; // over the relay: how fast a picture just got through, or null
+    this.dueKbps = dueKbps; // over the relay: what was sent early enough for deliveredKbps to have it in, or null
     this.holdingBack = holdingBack; // true while frames are being dropped because the link can't keep up
     this.onTarget = onTarget;
     this.onHold = onHold;   // (why) now and then while a busy picture is held below the preset's bitrate
@@ -249,10 +260,14 @@ export class BitrateController {
     this.loss = 0;          // smoothed fraction lost (0..1)
     this.remb = 0;          // kbps, 0 = none yet
     this.rembAt = 0;
+    this.rembRising = false;
+    this.rembFellAt = -Infinity;
+    this.ceilingFor = CEILING_MEMORY_MS; // how long this ceiling is remembered,
+    this.weakFor = WEAK_CEILING_MS;      // and the next one found on little evidence
     this._trackLink(t);
   }
 
-  _knowsCeiling(t) { return this.ceiling > 0 && t - this.ceilingAt < CEILING_MEMORY_MS; }
+  _knowsCeiling(t) { return this.ceiling > 0 && t - this.ceilingAt < this.ceilingFor; }
 
   // What this link carried when it last ran out, as the viewer remembers it from its last session (its first 'view'
   // says): start a little below that, as after running out, and go above it only gently. Starting at the preset's
@@ -272,6 +287,7 @@ export class BitrateController {
     this.startHint = kbps * 0.85;
     this.ceiling = kbps;
     this.ceilingAt = t;
+    this.ceilingFor = CEILING_MEMORY_MS;
     this.ceilingHinted = true;
     if (this.startHint >= this.target) return;
     this.why = 'the link as it was last time';
@@ -305,6 +321,7 @@ export class BitrateController {
     this.why = `the first pictures got through at ${Math.round(kbps)}`;
     this.ceiling = kbps;
     this.ceilingAt = this.hintAt = this.lastDecrease = t;
+    this.ceilingFor = CEILING_MEMORY_MS;
     this.ceilingHinted = this.ceilingWifi = false;
     // (Down here, as after a cut, climbed past again: 291 read off a 600 kbit/s link held the picture at 233 and 7 frames a
     // second for the whole session.)
@@ -344,13 +361,14 @@ export class BitrateController {
     if (!this.guessing) return false;
     const t = this.now();
     if (kbps < this.ceiling * SURE_OVER) {
-      if (this.unsure) { this.ceiling = Math.max(this.ceiling, kbps); this.ceilingAt = t; }
+      if (this.unsure) { this.ceiling = Math.max(this.ceiling, kbps); this.ceilingAt = t; this.ceilingFor = CEILING_MEMORY_MS; }
       return false;
     }
     const most = Math.min(cautious, this.preset.kbps), to = Math.min(kbps * PROVEN_SHARE, most);
     this.why = `a picture got through at ${kbps < 20000 ? Math.round(kbps) : 'over 20000'}: not the slow link it looked like`;
     if (to >= most) { this.ceiling = 0; this.ceilingGuessed = false; } else this.ceiling = kbps;
     this.ceilingAt = this.lastIncrease = t;
+    this.ceilingFor = CEILING_MEMORY_MS;
     this.trying = true;
     if (to > this.target) this._set(to);
     return true;
@@ -396,7 +414,7 @@ export class BitrateController {
     // the link carries. Remembered as what was sent, a 4 Mbit/s link's ceiling was 4.4 Mbit/s, held at 87% of that it was
     // still too much, and the climb past it overflowed the buffer every 7-15 s (tests/e2e/latency.bench.mjs,
     // PERCH_TEST_NETEM rate=4000, December 2026).)
-    const sent = this.sentKbps(), got = this.deliveredKbps() ?? this.receivedKbps();
+    const sent = this.sentKbps(), got = this._gotThrough();
     // A still screen's trickle says nothing about where the link runs out (see _stillScreen): nothing learned.
     if (this._stillScreen()) { this.lastDecrease = t; this._set(kbps); return; }
     const before = this._knowsCeiling(t) && !this.ceilingHinted && !this.ceilingWifi ? this.ceiling : 0;
@@ -417,6 +435,9 @@ export class BitrateController {
       : sent !== null && !this._appLimited() ? Math.min(sent * (1 - lost), this.target) : this.target;
     this.ceilingAt = t;
     this.ceilingHinted = false;
+    const weak = this.ceilingMeasured && !wifi && !lost && got !== null && sent !== null && got >= sent * GOT_ALL && this.queueMs < WEAK_QUEUE_MS;
+    this.ceilingFor = weak ? this.weakFor : CEILING_MEMORY_MS;
+    if (weak) this.weakFor = Math.min(CEILING_MEMORY_MS, this.weakFor * 2);
     // The browser's estimate cutting again where the link last ran out in this session is no blip: it is the link.
     // Climbing past it at 15% a second as a guess (see onRemb) put 1.2 Mbit/s more than an 8 Mbit/s link carries into
     // its buffer each step, and the estimate cut it at the same place every four seconds: a busy picture's delay at
@@ -484,6 +505,19 @@ export class BitrateController {
   // The queueing delay in ms that the last two round trips agree on (one slow one is jitter, not a queue).
   // Less what this link does anyway (noiseMs).
   get queueMs() { return this.queues.length ? Math.max(0, Math.min(...this.queues) - this.noiseMs) : 0; }
+
+  // What gets through, as a measure of the link. Where all that can have been acked yet has been, the last second's acks say
+  // only how little had been sent, and how fast the newest pictures got through says more. A screen that just began to move has sent much and had next to none of it acked, and that little was taken for the link: a
+  // relay session was cut 2543 -> 679 -> 310 kbit/s in four seconds for 138 getting through of 2313 sent, at a 91 ms
+  // round trip, and took two minutes to climb back (host.log, December 2026).
+  _gotThrough() {
+    const got = this.deliveredKbps();
+    if (got === null) return this.receivedKbps();
+    const due = this.dueKbps();
+    if (due === null || got < due * GOT_ALL) return got;
+    const proven = this.provenKbps();
+    return proven === null ? got : Math.max(got, proven);
+  }
 
   _recently(k) { return this.readings.reduce((n, r) => n + r[k], 0) / (this.readings.length || 1); }
 
@@ -647,7 +681,7 @@ export class BitrateController {
       const sent = this.sentKbps();
       if (sent !== null && !this._appLimited() && !wifi) to = Math.min(to, sent * (1 - fractionLost) * (queued ? easy : 0.95));
       // What the viewer got while packets queued is what the link carries, however much more went in.
-      const got = this.deliveredKbps() ?? this.receivedKbps();
+      const got = this._gotThrough();
       if (queued && got !== null && got > 0) to = Math.min(to, got * easy);
       // (Not for Wi-Fi's burst: Chrome's estimate then is reading the same nap, 85% of what got through, and taking it
       // made each burst a cut to half, 12.6 → 6.3 → 4.9 → 3.9 Mbit/s on a 12 Mbit/s link that never queued.)
@@ -742,8 +776,11 @@ export class BitrateController {
   // REMB: the browser's estimate of how much it can receive, in bits per second.
   onRemb(bps) {
     const t = this.now();
+    const last = this.remb;
     this.remb = bps / 1000;
     this.rembAt = t;
+    if (last && this.remb < last * 0.97) { this.rembFellAt = t; this.rembRising = false; }
+    else if (last && this.remb > last) this.rembRising = true;
     // Ignore the first two seconds: the browser's estimate starts low and ramps up as data arrives.
     if (t - this.startedAt < 2000) return;
     if (this.remb >= this.target * 0.9) return;
@@ -755,6 +792,13 @@ export class BitrateController {
     // Nothing else says the link is full (no queue building, hardly any loss): the estimate fell on jitter. Not
     // followed. If the link really is full, the round trip grows or packets go missing within a second or two.
     if (!this._hinted(t)) return;
+    // An estimate on its way up is Chrome catching up with us, not a full link: that brings it down. On a calm screen it
+    // sinks to about what little arrives, and once the screen moves it goes up 5% a step with two to four times as much
+    // arriving: 2845, 2990, 3145 ... with 5 to 9 Mbit/s getting through. With one slow round trip for a hint, it halved the
+    // bitrate of 50 of 117 sessions on a PC with no limit at all, just as all of the screen began to move, and 30 of 51
+    // such showed under 12 frames a second against 1 of 147 without (windows/tests/e2e/real.bench.mjs, December 2026).
+    // (On a link it finds full, Chrome says 85% of what arrives, so no more than 1.18 times its estimate does.)
+    if (this.rembRising && t - this.rembFellAt > REMB_FELL_MS && this.receivedKbps() > this.remb * 1.2) return;
     // Busy and the browser says it's getting too much: follow it down, but by at most half, once a second.
     if (t - this.lastDecrease < 1000) return;
     // After a cut, Chrome's estimate is 85% of what it now receives for as long as its detector still sees the
@@ -780,6 +824,14 @@ export class BitrateController {
     // on the home network from 4.3 to 2.2 Mbit/s, and 3% a second took a minute and a half to get back (host.log,
     // December 2026). Where the link really is full, the climb soon meets loss or a queue, and that cut is remembered
     // as before.
+    // Nor is one far below what arrived in the last second, with nothing new since the last cut. After one big picture (a
+    // page that changes) Chrome's can fall to a tenth of what it is getting and rise 3% a second from there, too little for
+    // the line above: 461, 475, 489, 510 kbit/s took a 10 Mbit/s link's target 5218 -> 2609 -> 1305 -> 653 -> 459 in four
+    // seconds, the picture to 640x360, and half a minute to come back (windows/tests/e2e/real.bench.mjs; ten such slides
+    // in nine days of one Mac's host.log, December 2026). The first is still a cut to half. (A link that did get that slow
+    // lets no more than that arrive, and is followed down. Keeping every cut above 85% of what arrived as well was tried:
+    // no gain measured.)
+    if (this.evidenceAt <= this.lastDecrease && this.receivedKbps() > this.remb * 1.5) return;
     const before = this.target;
     this._cut(t, Math.max(this.remb * 0.9, this.target * 0.5), `browser estimates ${Math.round(this.remb)} kbit/s`, 0, true);
     if (this.target < before) this.rembCut = this.remb;
@@ -820,6 +872,7 @@ export class ResolutionGovernor {
     this.raised = false;       // stepped up this session (so a step down after it is the link dipping)
     this.choppy = null;        // {edge, kbps}: the size that moved too slowly, and what the link carried then
     this.calm = 0;             // readings in a row since then with little moving on screen
+    this.downFps = 0;          // the most pictures a second in the readings that say the size is too big
   }
 
   setFps(fps) { this.factor = fps > 30 ? 1.5 : 1; }
@@ -843,7 +896,17 @@ export class ResolutionGovernor {
     // it sends (Roost's, 1080p with all of it moving) leaves 15 to 40% unused at 3 a second.
     const heavy = !!sample && sample.kbps >= 0.5 * targetKbps && sample.kbps * CHOPPY_FPS >= sample.fps * targetKbps;
     const choppy = !!sample && (sample.kbps >= 0.85 * targetKbps || heavy) && sample.fps < CHOPPY_FPS && current > steps[0];
-    if (choppy) fit = Math.min(fit, steps[steps.indexOf(current) - 1]);
+    // Straight to a size that moves (what a picture weighs goes by its area), by the better of the two readings. One size
+    // at a time, a busy screen on a 4 Mbit/s link stood at 3 or 4 frames a second through 1600, 1280 and 960, four
+    // seconds each (windows/tests/e2e/real.bench.mjs, December 2026).
+    let tooBig = current;
+    if (choppy) {
+      const fps = Math.max(sample.fps, this.down ? this.downFps : 0);
+      this.downFps = fps;
+      let i = steps.indexOf(current) - 1;
+      while (i > 0 && fps * (current / steps[i]) ** 2 < CHOPPY_FPS * 0.8) tooBig = steps[i--];
+      fit = Math.min(fit, steps[i]);
+    } else this.downFps = Infinity;
     if (this.choppy) {
       this.calm = sample && sample.kbps < 0.5 * targetKbps ? this.calm + 1 : 0;
       if (this.calm >= CALM_READINGS || targetKbps >= this.choppy.kbps * 1.5) this.choppy = null;
@@ -854,7 +917,7 @@ export class ResolutionGovernor {
       if (++this.down < 2) return undefined;
       this.down = 0;
       if (this.raised) this.sinceDown = 0;
-      if (choppy) { this.choppy = { edge: current, kbps: targetKbps }; this.calm = 0; }
+      if (choppy) { this.choppy = { edge: tooBig, kbps: targetKbps }; this.calm = 0; }
       this.cap = fit;
       return this.cap;
     }
@@ -903,6 +966,12 @@ export class FpsGovernor {
   // `need30`: kbit/s the picture being sent needs at 30 frames a second. Returns the new rate when it changed.
   // `clean`: the link has not run out in this session, so one reading with room will do. Four are for a link that comes
   // and goes: a session that started cautiously had its bitrate after 5 s and stood at 30 for 7 more (host.log, December 2026).
+  // On a clean link what a big picture needs is room enough, without the margin: the margin is there so that a link that
+  // ran out doesn't swing between 30 and 60, and a clean link's bitrate only ever goes up. (Not where the floor decides,
+  // as over the relay, where 60 frames a second wants the margin above its floor still.) With it, a Mac viewer's
+  // 2560-pixel picture needed 7.8 Mbit/s for 60 frames a second, Balanced starts at 6, and a screen that never sends
+  // 60% of its bitrate never climbs above it: a whole session at 30 frames a second on the home network, round trip 2 ms
+  // (host.log, December 2026).
   update(targetKbps, need30, clean = false) {
     if (this.max <= this.min) return undefined;
     const need = this.need60(need30);
@@ -917,7 +986,7 @@ export class FpsGovernor {
       this.down = 0;
       return undefined;
     }
-    if (targetKbps >= need * 1.3) {
+    if (targetKbps >= need * (clean && need > this.floor ? 1 : 1.3)) {
       if (++this.up < (clean ? 1 : 4)) return undefined;
       this.up = 0;
       this.fps = this.max;
@@ -1123,7 +1192,8 @@ export class MediaSender {
     this.vseq = randomU16();
     this.aseq = randomU16();
     this.counters = { since: now(), bytes: 0, frames: 0 };
-    this.totals = { videoPackets: 0, videoFrames: 0, audioPackets: 0, keyframes: 0, plis: 0, resent: 0 };
+    // encoded: every frame the encoder gave while sending, sent or not (dropped by the pacer, or before a keyframe).
+    this.totals = { videoPackets: 0, videoFrames: 0, encoded: 0, audioPackets: 0, keyframes: 0, plis: 0, resent: 0 };
     this.asked = { t: now(), n: 0, sent: 0 }; // see _judgeAsked
     this.recentResendBytes = 0;
     // werift sends a packet again each time it is asked for, however often and however full the link: they all go through
@@ -1252,6 +1322,7 @@ export class MediaSender {
 
   pushVideo({ keyframe, ptsUs, data }) {
     if (!this.enabled) return;
+    this.totals.encoded++;
     if (this.waitingForKeyframe) {
       // Frames before the first keyframe (or after a drop) can't be decoded; skip them and ask again.
       if (!keyframe) { this.askKeyframe('waiting for a keyframe'); return; }

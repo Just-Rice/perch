@@ -1,4 +1,7 @@
 // Video and sound that came over the Worker relay (shared/wsrelay.js), turned into an ordinary MediaStream, so the
+
+// A WebAssembly Opus decoder, loaded only by a browser without its own (see _startDecoder).
+const OPUS_JS = new URL('../vendor/opus-decoder.min.js', import.meta.url).href;
 // viewer (viewer/viewer.js) shows it exactly as it shows a WebRTC stream.
 //
 // Video: H.264 access units → WebCodecs VideoDecoder → a MediaStreamTrackGenerator (or, without one, a canvas →
@@ -6,11 +9,22 @@
 // WebCodecs AudioDecoder → an AudioContext → a MediaStreamAudioDestinationNode's track. A browser without AudioDecoder
 // still gets the picture, without sound.
 
-const MAX_DECODE_QUEUE = 4;   // frames waiting to decode before we skip ahead to the next keyframe
+const MAX_DECODE_QUEUE = 4;   // frames waiting to decode before we skip ahead to the next keyframe...
+// ...when it has stayed over that this long: a device that can't keep up. Frames held back by a stall on the way all
+// arrive at once, and that queue is gone in a few milliseconds; skipping it instead left the picture frozen until a
+// keyframe came, which the computer may send only KEYFRAME_MIN_GAP_MS after the last (latency.bench.mjs over the relay
+// with 0.9 s holds every 8 s: 7 stalls, 5.9 s in all in 30 s, the viewer asking for a keyframe after every hold).
+const BEHIND_FOR_MS = 250;
+const MAX_DECODE_QUEUE_HARD = 60; // ...or at once with this many waiting
 const MAX_WRITING = 3;        // decoded pictures handed to the video track and not yet taken; more are dropped
 const KEYFRAME_ASK_EVERY_MS = 1000; // while waiting for a keyframe, ask again this often
 const AUDIO_LEAD_S = 0.04;     // how far ahead of "now" sound is scheduled
-const AUDIO_MAX_LAG_S = 0.25;  // more queued than this and we drop back to "now" (latency beats smoothness here)
+const AUDIO_MAX_LAG_S = 0.25;  // more queued than this and what waits is thrown away (latency beats smoothness here)
+// Sound arrives as fast as it plays, so a queue that a stall left behind stays: every later sound was up to 250 ms late
+// until the next gap. When for this long there was always more than AUDIO_SPARE_S waiting as the next sound came, each
+// packet is shortened a little until there isn't (shorten, below).
+const AUDIO_WATCH_S = 1;
+const AUDIO_SPARE_S = 0.05;
 
 export function relayMediaSupported() {
   return typeof globalThis.VideoDecoder === 'function' && typeof globalThis.EncodedVideoChunk === 'function'
@@ -32,6 +46,36 @@ export function codecFromAnnexB(data) {
     i = at - 1;
   }
   return null;
+}
+
+// A shorter version of one packet's sound (`planes`, one Float32Array a channel), the way Chrome's own WebRTC player catches
+// up: one period of the sound (2.5 to 10 ms) is left out and the two sides faded into each other, so its pitch stays. Null when
+// it has no period to leave out without being heard (a drum, speech's s); near-silence always can.
+export function shorten(planes, rate) {
+  const x = planes[0], n = x.length, lo = Math.round(rate * 0.0025), hi = Math.min(Math.round(rate * 0.01), n >> 1);
+  if (hi <= lo) return null;
+  let energy = 0;
+  for (let i = 0; i < n; i++) energy += x[i] * x[i];
+  let lag = hi, best = -1;
+  if (energy / n > 1e-6) {
+    const w = n - hi; // compared over the same stretch for every lag
+    for (let l = lo; l <= hi; l += 2) {
+      let ab = 0, aa = 0, bb = 0;
+      for (let i = 0; i < w; i += 2) { const a = x[i], b = x[i + l]; ab += a * b; aa += a * a; bb += b * b; }
+      const c = ab / Math.sqrt(aa * bb || 1);
+      if (c > best) { best = c; lag = l; }
+    }
+    if (best < 0.9) return null;
+  }
+  // The fade is one lag long, in the middle, so both ends still meet the packets beside this one.
+  const at = (n - 2 * lag) >> 1;
+  return planes.map(p => {
+    const out = new Float32Array(n - lag);
+    out.set(p.subarray(0, at));
+    for (let i = 0; i < lag; i++) { const k = (i + 0.5) / lag; out[at + i] = p[at + i] * (1 - k) + p[at + lag + i] * k; }
+    out.set(p.subarray(at + 2 * lag), at + lag);
+    return out;
+  });
 }
 
 export class RelayMedia {
@@ -64,26 +108,55 @@ export class RelayMedia {
     this.closed = false;
     this.stats = { frames: 0, decoded: 0, skipped: 0, audio: 0, bytes: 0 };
     this.audio = null;
-    if (typeof globalThis.AudioDecoder === 'function' && typeof globalThis.AudioContext === 'function') {
+    if (typeof globalThis.AudioContext === 'function') {
       try { this._startAudio(); } catch (e) { this.log(`relay sound unavailable: ${e.message}`); this.audio = null; }
     }
   }
 
   _startAudio() {
+    // On an iPhone, sound made in the page (Web Audio) is silenced by the ring/silent switch, unlike a direct
+    // connection's sound, which plays like a video's: most likely why an iPhone heard sound direct and none over
+    // the relay (December 2026). 'playback' makes it play like a music app's (iOS 17 and later).
+    try { if (globalThis.navigator?.audioSession) navigator.audioSession.type = 'playback'; } catch {}
     const ac = new AudioContext({ sampleRate: 48000, latencyHint: 'interactive' });
     const dest = ac.createMediaStreamDestination();
-    const decoder = new AudioDecoder({
-      output: d => this._play(d),
-      error: e => this.log(`relay sound: ${e.message}`),
-    });
-    decoder.configure({ codec: 'opus', sampleRate: 48000, numberOfChannels: 2 });
-    this.audio = { ac, dest, decoder, playAt: 0 };
+    // waiting: sounds scheduled and not over; least: the least that waited (s) since `since`; spare: how much to leave out.
+    // decoder: WebCodecs' AudioDecoder, or for a browser without one for Opus, `opus` (vendor/opus-decoder.min.js).
+    this.audio = { ac, dest, decoder: null, opus: null, playAt: 0, waiting: [], least: Infinity, since: 0, spare: 0 };
+    this._startDecoder().catch(e => this.log(`relay sound unavailable: ${e.message}`));
     this.stream.addTrack(dest.stream.getAudioTracks()[0]);
     // Browsers start an audio context paused until the person taps, clicks or types, and a paused one plays nothing:
     // the sound came through the relay but was never heard. Start it now if allowed, and on the first touch otherwise.
     this.resume();
     this._onGesture = () => this.resume();
     for (const type of ['pointerdown', 'keydown', 'touchend']) document.addEventListener(type, this._onGesture, true);
+  }
+
+  // The browser's own Opus decoder if it has one; else a WebAssembly build of libopus. Safari (and so every browser on
+  // an iPhone) has no AudioDecoder for Opus: over the relay an iPhone played no sound at all ("no sound: this browser
+  // can't decode it" in the Mac's log, December 2026), while a direct connection's sound, decoded by WebRTC, played.
+  // Packets that come before it's ready are let go.
+  async _startDecoder() {
+    const config = { codec: 'opus', sampleRate: 48000, numberOfChannels: 2 };
+    let native = false;
+    if (typeof globalThis.AudioDecoder === 'function') {
+      try { native = !!(await AudioDecoder.isConfigSupported(config)).supported; } catch {}
+    }
+    if (this.closed || !this.audio) return;
+    if (native) {
+      const decoder = new AudioDecoder({ output: d => this._play(d), error: e => this.log(`relay sound: ${e.message}`) });
+      decoder.configure(config);
+      this.audio.decoder = decoder;
+      return;
+    }
+    await import(OPUS_JS);
+    const { OpusDecoder } = globalThis['opus-decoder'] ?? {};
+    if (typeof OpusDecoder !== 'function') throw new Error('no Opus decoder');
+    const opus = new OpusDecoder({ channels: 2, sampleRate: 48000 });
+    await opus.ready;
+    if (this.closed || !this.audio) { opus.free(); return; }
+    this.audio.opus = opus;
+    this.log('relay sound: decoded here (this browser has no Opus decoder of its own)');
   }
 
   // Starts the sound if the browser paused it. Safe to call any time (the viewer calls it when sound is turned on).
@@ -116,7 +189,7 @@ export class RelayMedia {
       this.stats.skipped++;
       this._askKeyframe();
       return;
-    } else if (this.decoder.decodeQueueSize > MAX_DECODE_QUEUE) {
+    } else if (this._fallenBehind()) {
       // Falling behind (a slow device): skip to the next keyframe rather than show a picture seconds late.
       this.stats.skipped++;
       this.waitKey = true;
@@ -129,6 +202,16 @@ export class RelayMedia {
       this.log(`relay video: ${e.message}`);
       this._reset();
     }
+  }
+
+  // Has the decoder had more than MAX_DECODE_QUEUE waiting for BEHIND_FOR_MS (or MAX_DECODE_QUEUE_HARD now)?
+  _fallenBehind() {
+    const q = this.decoder.decodeQueueSize, t = performance.now();
+    if (q <= MAX_DECODE_QUEUE) { this.behindSince = null; return false; }
+    this.behindSince ??= t;
+    if (q <= MAX_DECODE_QUEUE_HARD && t - this.behindSince < BEHIND_FOR_MS) return false;
+    this.behindSince = null;
+    return true;
   }
 
   // The numbers the Connection details panel shows, in the shape of a WebRTC stats report (viewer/stats.js reads it):
@@ -196,9 +279,16 @@ export class RelayMedia {
   // A batch of Opus packets: [{ptsUs, data}].
   audioPackets(packets) {
     if (this.closed || !this.audio) return;
+    const { decoder, opus } = this.audio;
+    if (!decoder && !opus) return; // not ready yet
     for (const p of packets) {
       try {
-        this.audio.decoder.decode(new EncodedAudioChunk({ type: 'key', timestamp: p.ptsUs, data: p.data }));
+        if (opus) {
+          const out = opus.decodeFrame(p.data instanceof Uint8Array ? p.data : new Uint8Array(p.data));
+          if (out?.samplesDecoded > 0) this._playPlanes(out.channelData.map(c => c.slice(0, out.samplesDecoded)), out.sampleRate);
+        } else {
+          decoder.decode(new EncodedAudioChunk({ type: 'key', timestamp: p.ptsUs, data: p.data }));
+        }
         this.stats.audio++;
       } catch (e) {
         this.log(`relay sound: ${e.message}`);
@@ -207,28 +297,60 @@ export class RelayMedia {
     }
   }
 
+  // An AudioData from the browser's decoder.
   _play(data) {
     try {
-      const a = this.audio;
-      if (!a || this.closed) return;
-      const frames = data.numberOfFrames, channels = data.numberOfChannels;
-      const buffer = a.ac.createBuffer(channels, frames, data.sampleRate);
-      for (let c = 0; c < channels; c++) {
-        const plane = new Float32Array(frames);
+      if (!this.audio || this.closed) return;
+      const planes = [];
+      for (let c = 0; c < data.numberOfChannels; c++) {
+        const plane = new Float32Array(data.numberOfFrames);
         data.copyTo(plane, { planeIndex: c, format: 'f32-planar' });
-        buffer.copyToChannel(plane, c);
+        planes.push(plane);
       }
-      const now = a.ac.currentTime;
-      if (a.playAt < now + 0.005 || a.playAt > now + AUDIO_MAX_LAG_S) a.playAt = now + AUDIO_LEAD_S;
-      const src = a.ac.createBufferSource();
-      src.buffer = buffer;
-      src.connect(a.dest);
-      src.start(a.playAt);
-      a.playAt += buffer.duration;
+      this._playPlanes(planes, data.sampleRate);
     } catch (e) {
       this.log(`relay sound: ${e.message}`);
     } finally {
       data.close();
+    }
+  }
+
+  // Decoded sound, one Float32Array a channel, played after what's already waiting.
+  _playPlanes(planes, sampleRate) {
+    try {
+      const a = this.audio;
+      if (!a || this.closed || !planes.length || !planes[0].length) return;
+      const now = a.ac.currentTime;
+      const ahead = a.playAt - now;
+      if (ahead < 0.005) {
+        a.playAt = now + AUDIO_LEAD_S;
+        a.least = Infinity; a.since = now; a.spare = 0;
+      } else if (ahead > AUDIO_MAX_LAG_S) {
+        // What waits is stopped, not left to play under the new sound.
+        for (const s of a.waiting) { if (s.at > now) { try { s.src.stop(); } catch {} } }
+        const playing = a.waiting.filter(s => s.at <= now);
+        a.playAt = Math.max(now + AUDIO_LEAD_S, ...playing.map(s => s.end));
+        a.waiting = playing;
+        a.least = Infinity; a.since = now; a.spare = 0;
+      } else {
+        a.least = Math.min(a.least, ahead);
+        if (now - a.since >= AUDIO_WATCH_S) { a.spare = a.least - AUDIO_SPARE_S; a.least = Infinity; a.since = now; }
+      }
+      if (a.spare > 0) {
+        const short = shorten(planes, sampleRate);
+        if (short) { a.spare -= (planes[0].length - short[0].length) / sampleRate; planes = short; a.least = Infinity; a.since = now; }
+      }
+      const buffer = a.ac.createBuffer(planes.length, planes[0].length, sampleRate);
+      planes.forEach((plane, c) => buffer.copyToChannel(plane, c));
+      const src = a.ac.createBufferSource();
+      src.buffer = buffer;
+      src.connect(a.dest);
+      src.start(a.playAt);
+      a.waiting = a.waiting.filter(s => s.end > now);
+      a.waiting.push({ src, at: a.playAt, end: a.playAt + buffer.duration });
+      a.playAt += buffer.duration;
+    } catch (e) {
+      this.log(`relay sound: ${e.message}`);
     }
   }
 
@@ -241,7 +363,8 @@ export class RelayMedia {
     }
     try { if (this.decoder && this.decoder.state !== 'closed') this.decoder.close(); } catch {}
     if (this.audio) {
-      try { if (this.audio.decoder.state !== 'closed') this.audio.decoder.close(); } catch {}
+      try { if (this.audio.decoder && this.audio.decoder.state !== 'closed') this.audio.decoder.close(); } catch {}
+      try { this.audio.opus?.free(); } catch {}
       try { this.audio.ac.close(); } catch {}
     }
     if (this.writer) this.writer.close().catch(() => {});

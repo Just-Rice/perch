@@ -307,6 +307,8 @@ export class Session {
 
   // The viewer gave up before connecting (signaling.mjs, cancel): after a wrong password, a failed try for the log.
   cancelled(reason) {
+    // Answered but not connected: the viewer gave up on this way of connecting (signaling.mjs _cancel).
+    if (this.state === 'connecting') return this.end('cancelled', { sendBye: false });
     if (this.state !== 'offered') return;
     if (reason === 'wrong-password' && this.serverLoginState) this.auth.note('failure', `Wrong backup password (${this.label})`);
     this.serverLoginState = null;
@@ -608,6 +610,17 @@ export class Session {
     const w = n(msg.w, 1e5), h = n(msg.h, 1e5), loss = n(msg.loss, 100), fz = n(msg.fz, 1e5), fzMs = n(msg.fzMs, 1e7);
     const jb = n(msg.jb, 1e5), dec = n(msg.dec, 1e5), ping = n(msg.ping, 1e5), secs = n(msg.s, 3600);
     const parts = [`${fps} fps${w && h ? ` at ${w}x${h}` : ''}, ${kbps} kbit/s`];
+    // How many left here in the same stretch: fewer shown than sent is the link or the viewer, few sent is this side.
+    // And how many the encoder gave: more given than sent is frames dropped on this side because the link was behind
+    // (the relay's catch-up, the pacer's); as many given as sent, and no word from the app about the encoder throwing
+    // pictures away, is a screen that changed only that often (a 30 fps video, December 2026).
+    const sent = this.media?.totals?.videoFrames, encoded = this.media?.totals?.encoded, was = this.sentAtSeen;
+    if (sent !== undefined) this.sentAtSeen = { t, sent, encoded };
+    if (was && t > was.t && sent >= was.sent) {
+      const rate = n => (n * 1000 / (t - was.t)).toFixed(1);
+      const notSent = encoded !== undefined && was.encoded !== undefined ? (encoded - was.encoded) - (sent - was.sent) : 0;
+      parts.push(`${rate(sent - was.sent)} sent a second${notSent * 1000 / (t - was.t) >= 0.5 ? ` of ${rate(encoded - was.encoded)} encoded` : ''}`);
+    }
     if (loss !== null) parts.push(`loss ${loss}%`);
     if (fz !== null) parts.push(`${fz} freeze${fz === 1 ? '' : 's'}${fz && fzMs !== null ? ` (${(fzMs / 1000).toFixed(1)} s)` : ''}`);
     const still = this.pauses?.take();
@@ -618,6 +631,12 @@ export class Session {
     // Over the relay: the viewer's half of the way (connection.js relayLegs).
     const leg = n(msg.leg, 1e5), near = n(msg.near, 1e5);
     if (leg !== null) parts.push(`relay ${leg} ms from the viewer${near !== null ? ` (one opened by it: ${near} ms)` : ''}`);
+    // Sound over the relay, as the viewer hears it (viewer.js _soundState).
+    const SOUND = { on: 'sound playing', paused: 'sound paused by the browser until a tap', none: 'no sound: this browser can\'t decode it', muted: 'sound muted in the viewer' };
+    if (typeof msg.snd === 'string' && SOUND[msg.snd]) {
+      const got = n(msg.sndN, 1e6);
+      parts.push(`${SOUND[msg.snd]}${msg.snd === 'on' && got !== null ? ` (${got} packets${msg.sndW === true ? ', decoded by the page' : ''})` : ''}`);
+    }
     this.log?.info(`viewer showed${secs ? ` (${secs} s)` : ''}: ${parts.join(', ')}`);
   }
 

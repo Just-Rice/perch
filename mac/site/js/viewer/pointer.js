@@ -1,7 +1,7 @@
 // Mouse, pen and touch on the Mac's picture → pointer and input messages (docs/PROTOCOL.md, "Input and pointer
 // channels"). The decisions are made by pure modules (coords.js, wheel.js, touch.js, clicks.js); this file only listens
 // to the page and sends.
-import { toDisplay, zoomAround, panView, isZoomed, IDENTITY, FIT, followPan, shownScale } from './coords.js';
+import { toDisplay, zoomAround, panView, isZoomed, IDENTITY, FIT, followPan, shownScale, edgesFor } from './coords.js';
 import { wheelPixels, WheelAccumulator } from './wheel.js';
 import { TouchGestures } from './touch.js';
 import { ClickCounter } from './clicks.js';
@@ -11,9 +11,8 @@ import { pressMessages, META } from './keys.js';
 // Moves closer together than this are batched to one per screen refresh (a 1000 Hz mouse would send 1000 a second).
 const MOVE_GAP_MS = 8;
 
-// The last 2 page pixels at each side of the picture are the Mac's very edge (see coords.js).
-const EDGE_PX = 2;
-
+// The last page pixels at each side of the picture are the Mac's very edge: 2, or more at a Chromebook's bottom (coords.js
+// edgesFor).
 import { MOUSE_SPEED, SCROLL_SPEED } from '../ui/prefs.js';
 
 // A speed chosen in More (ui/prefs.js), kept to its range; 1 if it's not a number.
@@ -27,6 +26,9 @@ const speed = (v, [lo, hi]) => Math.min(hi, Math.max(lo, Number(v) || 1));
 // bigger or smaller); a pause of PINCH_GAP_MS starts a new pinch.
 const PINCH_PX = 100, PINCH_MOST = 40, PINCH_END_MS = 500;
 const PINCH_STEP = 25, PINCH_GAP_MS = 300;
+
+// A game control's wheel button: one notch of a mouse wheel, in page pixels (what Chrome makes of one).
+const WHEEL_NOTCH_PX = 100;
 
 // Touchpad mode: the Mac's pointer moves this many times as far as the finger, across the picture.
 const TOUCHPAD_SPEED = 1.6;
@@ -46,13 +48,18 @@ export class PointerInput {
   // comes in on the display beyond). Called with null when the pointer leaves the picture.
   // claimDown(e): true when a mouse button press is the viewer's own (it captures the mouse), so the Mac doesn't get
   // that click, nor its release.
+  // onGesture(a): a gesture that Settings > Controls can change (touch.js names it in a.g). false: let it do what it
+  // does; true: the viewer did something else instead; a list of actions: do those instead (a different click).
+  // onButton(e): a mouse's middle, back or forward button pressed; true when the viewer took it (Settings > Controls).
   constructor({ surface, video, session, view, size, enabled = () => true, onActivity = () => {}, touchpad = () => false,
     onSwipe = () => {}, swipesOn = () => false, layout = { get: () => FIT, pan: () => {} }, mouseSpeed = () => 1, onEdge = () => null,
-    claimDown = () => false, scrollSpeed = () => 1, ctrlHeld = () => false, pinches = () => false }) {
+    claimDown = () => false, scrollSpeed = () => 1, ctrlHeld = () => false, pinches = () => false, onGesture = () => false, onButton = () => false }) {
     // mouseSpeed(): how far a captured mouse moves the Mac's pointer, 1 = as far as on this screen.
     // scrollSpeed(): how far scrolling goes on the Mac, 1 = as far as it would on this screen.
     Object.assign(this, { surface, video, session, view, size, enabled, onActivity, touchpad, onSwipe, swipesOn, layout, mouseSpeed, onEdge,
-      claimDown, scrollSpeed, ctrlHeld, pinches });
+      claimDown, scrollSpeed, ctrlHeld, pinches, onGesture, onButton });
+    this.edges = edgesFor(globalThis.navigator?.userAgent);
+    this.taken = new Set(); // mouse buttons the viewer took on their way down: their release is the viewer's too
     this.pinch = { sum: 0, last: -Infinity };
     this.swipe = new SwipeDetector();
     this.clicks = new ClickCounter();
@@ -153,7 +160,7 @@ export class PointerInput {
       this.layout.pan(pan);
       layout = { ...layout, pan };
     }
-    return toDisplay(clientX, clientY, box, w, h, this.view.get(), EDGE_PX, layout);
+    return toDisplay(clientX, clientY, box, w, h, this.view.get(), this.edges, layout);
   }
 
   pictureSize() {
@@ -168,7 +175,12 @@ export class PointerInput {
     if (!this.enabled()) return;
     this.onActivity(e);
     if (e.pointerType === 'touch') return this._touch('down', e);
-    if (e.button > 2) return; // back/forward buttons: nothing on the Mac to map them to
+    // The middle, back and forward buttons may do something else (Settings > Controls); back and forward have no
+    // button on the Mac to press, so they never go there as buttons.
+    if (e.button === 1 || e.button > 2) {
+      if (this.onButton(e)) { e.preventDefault(); this.taken.add(e.button); return; }
+      if (e.button > 2) return;
+    }
     e.preventDefault();
     this.surface.focus({ preventScroll: true });
     // (Its release finds no button held, so nothing goes to the Mac then either.)
@@ -209,6 +221,7 @@ export class PointerInput {
 
   _up(e) {
     if (e.pointerType === 'touch') return this._touch('up', e);
+    if (this.taken.delete(e.button)) { e.preventDefault(); return; }
     if (!this.buttons.has(e.button)) return;
     this.buttons.delete(e.button);
     const p = this.pos(e);
@@ -281,6 +294,36 @@ export class PointerInput {
   scrollBy(dy) {
     if (!this.enabled()) return;
     this._scroll(0, dy, this.last);
+  }
+
+  // --- for the game controls (gamepad-ui.js) ---
+
+  // Moves the Mac's pointer by (dx, dy) of this page's pixels, the way a captured mouse does: the movement goes with the
+  // new position, so a game that keeps the pointer for itself (a first-person camera) turns by it.
+  nudge(dx, dy) {
+    if (!this.enabled()) return;
+    const [sw, sh] = this.shownSize();
+    if (!(sw > 0 && sh > 0)) return;
+    const fx = dx / sw, fy = dy / sh;
+    const clamp = v => Math.min(1, Math.max(0, v));
+    this.last = { x: clamp(this.last.x + fx), y: clamp(this.last.y + fy) };
+    this._followLast();
+    const m = this.pendingMove?.dx !== undefined ? this.pendingMove : { dx: 0, dy: 0 };
+    this.pendingMove = { t: 'm', x: this.last.x, y: this.last.y, dx: m.dx + fx, dy: m.dy + fy };
+    this._sendSoon();
+  }
+
+  // A mouse button pressed or let go where the Mac's pointer is now.
+  pressButton(b, down) {
+    if (down && !this.enabled()) return;
+    this._flushMove();
+    this.session.sendInput({ t: 'b', b, d: down, x: this.last.x, y: this.last.y, n: 1 });
+  }
+
+  // The wheel, one notch (+1 down, -1 up), where the Mac's pointer is.
+  wheelNotch(n) {
+    if (!this.enabled()) return;
+    this._scroll(0, n * WHEEL_NOTCH_PX, this.last);
   }
 
   // Scrolling (wheel, touchpad or fingers), at the chosen speed. A swipe was told apart before this, at the real size.
@@ -396,6 +439,12 @@ export class PointerInput {
 
   _run(actions) {
     for (const a of actions) {
+      if (a.g) {
+        const instead = this.onGesture(a);
+        if (instead === true) continue;
+        if (Array.isArray(instead)) { this._run(instead); continue; }
+      }
+      if (a.a === 'gesture') continue; // a two- or three-finger tap that does nothing of its own
       if (a.a === 'pan' && !isZoomed(this.view.get()) && this._fills()) {
         // Two fingers move a "fill" picture: the hidden part comes into view as the fingers drag it in.
         const box = this.surface.getBoundingClientRect();

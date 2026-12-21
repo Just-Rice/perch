@@ -21,7 +21,8 @@ import { RelayMedia, relayMediaSupported } from './relaymedia.js';
 import { warmRtc } from './rtcwarm.js';
 import { offerMatchesPin } from './quick.js';
 import { sameNetwork } from './nearby.js';
-import { noReplyYet, NO_REPLY_MS } from './deadpath.js';
+import { noReplyYet, NO_REPLY_MS, NO_REPLY_AGAIN_MS } from './deadpath.js';
+import { candidatesOf, familyFits, familyOf, reachableFamilies, selectedRoute } from '../shared/route.js';
 import {
   Rendezvous, hostTopic, nameTopic, guestTopic, replyTopic, hostEnvelopeKey, nameEnvelopeKey, guestEnvelopeKey,
 } from '../shared/rendezvous.js';
@@ -87,6 +88,20 @@ export function looksBlocked(answerSdp, iceServers) {
   return !/ typ (srflx|relay)\b/.test(answerSdp);
 }
 
+// The answer has public (or relay) addresses, but none in a family (IPv4, IPv6) the Mac's offer can be reached in:
+// for example an iPhone on mobile data whose public IPv6 address came first, with the Mac on IPv4 only
+// (shared/route.js). A direct connection can't work, so the relay goes at once rather than after NO_REPLY_MS of silence.
+export function noFittingAddress(answerSdp, offerSdp) {
+  const families = reachableFamilies(offerSdp);
+  const open = candidatesOf(answerSdp).filter(c => c.type === 'srflx' || c.type === 'relay');
+  return !!families && open.length > 0 && !open.some(c => familyFits(c.family, families));
+}
+
+// An RTCIceCandidate's family ('4', '6', or null): from its candidate line, or its address field.
+function familyOfCandidate(c) {
+  return candidatesOf(c?.candidate)[0]?.family ?? familyOf(c?.address) ?? null;
+}
+
 const RELAY_PING_MS = 25000;
 const RELAY_ACK_GAP_MS = 200; // acks a few times a second: each is a message the relay's daily allowance counts
 const RELAY_PEER_TIMEOUT_MS = 20000;
@@ -120,15 +135,16 @@ export class Connection {
   constructor({ route, hostId, sigKey, macName, pairId, guestId = null, guestSecret = null, label, brokers, iceServers, pin = null,
     certificate = null, log = () => {}, onStage = () => {}, PeerConnection = globalThis.RTCPeerConnection,
     transport = 'auto', allowLocalRelay = false, WebSocketImpl = globalThis.WebSocket, early = null,
-    blockedBefore = false, onNetwork = () => {}, rendezvous = null, publicAddress = null }) {
+    blockedBefore = false, onNetwork = () => {}, deadBefore = false, onDirect = () => {}, rendezvous = null, publicAddress = null }) {
     // early: {hello(), offer(first)} for a sign-in that starts at the meeting point (signin.js backupEarly): more for the
     // hello, and a look at the offer before connecting that may throw (a wrong password), which cancels with the Mac.
     Object.assign(this, { route, hostId, sigKey, macName, pairId, guestId, guestSecret, label, brokers, iceServers, pin, certificate,
-      log, onStage, PeerConnection, transport, allowLocalRelay, WebSocketImpl, early, blockedBefore, onNetwork, rendezvous, publicAddress });
+      log, onStage, PeerConnection, transport, allowLocalRelay, WebSocketImpl, early, blockedBefore, onNetwork, deadBefore, onDirect, rendezvous, publicAddress });
     // rendezvous: broker connections already made for this sign-in (ui/warm.js), to use instead of connecting now.
     // blockedBefore: the last sign-in found this network blocking direct connections; onNetwork(blocked) is told what
     // this one found, for the next. publicAddress: a promise of this browser's public address, as the Mac's relay
-    // sees it (nearby.js), or null.
+    // sees it (nearby.js), or null. deadBefore: the last direct attempt from here heard nothing back, so this one gets
+    // NO_REPLY_AGAIN_MS, not NO_REPLY_MS; onDirect(dead) is told how this one went (a silent one, or one that worked).
     this.sid = toB64url(randomBytes(16));
     this.rdv = null;
     this.pc = null;
@@ -246,6 +262,13 @@ export class Connection {
         this.onNetwork(true);
         this._dropPeerConnection({ listen: true });
         await this._answerRelay();
+      } else if (this.relayOffer && this.transport === 'auto' && noFittingAddress(this.answerSdp, this.offerSdp) && !(await this._nearby())) {
+        // STUN got through, but only in a family the Mac has none of: not a blocked network, so the next sign-in
+        // waits for addresses as usual.
+        this.log('no public address of a kind the Mac can reach (IPv4 or IPv6): using the Mac’s Worker relay');
+        this.relayWhy = { reason: 'unmatched', cands: candidateCounts(this.answerSdp) };
+        this._dropPeerConnection();
+        await this._answerRelay();
       } else if (/ typ srflx\b/.test(this.answerSdp)) {
         this.onNetwork(false);
       }
@@ -253,12 +276,19 @@ export class Connection {
     // view: 1 says this page reports its screen size the moment it is signed in, so the first picture may wait for it.
     await this.rdv.send(topic, key, this.via === 'relay' ? { t: 'answer', sid: this.sid, ws: this.answerSdp, view: 1, av: 1, ...(this.relayWhy ? { why: this.relayWhy } : {}) }
       : { t: 'answer', sid: this.sid, sdp: this.answerSdp, view: 1 });
+    this._answeredOn = { topic, key };
+    this._answeredAt = Date.now();
     if (this.via === 'relay') this._openRelaySocket();
     else this._closeEarlyRelay();
 
     this.onStage('checking');
     if (this.via !== 'relay' && this.relayOffer && this.transport === 'auto' && !this.near) this._watchForReply();
-    const hi = await this.next(['hi'], this.near ? NEAR_HI_TIMEOUT_MS : HI_TIMEOUT_MS, 'webrtc');
+    const hi = await this._awaitHi();
+    // A direct connection over the internet worked: the next attempt from here gets the usual wait again. One on the
+    // Mac's own network says nothing about the next one away from it.
+    if (this.via !== 'relay' && !this.near) {
+      this.pc?.getStats().then(r => { if (selectedRoute(r) !== 'lan') this.onDirect(false); }, () => {});
+    }
     // The rendezvous has done its job; don't keep three WebSockets open for the whole session.
     this.rdv.close();
     this.rdv = null;
@@ -415,13 +445,16 @@ export class Connection {
         // On the Mac's own network (nearby.js) this device's own addresses are all a direct connection needs: no
         // waiting for a public one (an iPhone's STUN answer can take a second and more, host.log December 2026).
         let local = false;
+        const families = reachableFamilies(this.offerSdp);
         const home = () => {
           if (grace === null && local && sameNetwork(this.nearIp, this.offerSdp)) grace = setTimeout(done, GATHER_ENOUGH_GRACE_MS);
         };
         if (this.publicAddress) Promise.resolve(this.publicAddress).then(ip => { this.nearIp = ip; home(); }, () => {});
         pc.addEventListener('icecandidate', ev => {
           const type = ev.candidate?.type ?? /typ (\w+)/.exec(ev.candidate?.candidate ?? '')?.[1];
-          if (grace === null && type === (relayed ? 'relay' : 'srflx')) grace = setTimeout(done, GATHER_ENOUGH_GRACE_MS);
+          // Only an address the Mac can reach is enough: a public IPv6 one, where the Mac has only IPv4, isn't.
+          const family = familyOfCandidate(ev.candidate);
+          if (grace === null && type === (relayed ? 'relay' : 'srflx') && familyFits(family, families)) grace = setTimeout(done, GATHER_ENOUGH_GRACE_MS);
           if (type === 'host') { local = true; home(); }
         });
       });
@@ -628,7 +661,10 @@ export class Connection {
     if (!listen) return close();
     pc.addEventListener('icecandidate', ev => {
       const type = ev.candidate?.type ?? /typ (\w+)/.exec(ev.candidate?.candidate ?? '')?.[1];
-      if (type === 'srflx') { this.log('a public address turned up after all: next time, waiting for it as usual'); this.onNetwork(false); close(); }
+      if (type !== 'srflx' || !familyFits(familyOfCandidate(ev.candidate), reachableFamilies(this.offerSdp))) return;
+      this.log('a public address turned up after all: next time, waiting for it as usual');
+      this.onNetwork(false);
+      close();
     });
     pc.addEventListener('icegatheringstatechange', () => { if (pc.iceGatheringState === 'complete') close(); });
   }
@@ -676,23 +712,41 @@ export class Connection {
     if (!this.closed) this._shutdown(new PerchError(this.live ? 'lost' : 'webrtc'));
   }
 
+  // The computer's hi on the control channel, once the answer went.
+  async _awaitHi() {
+    // On the Mac's own network the hi comes in well under a second; where a direct attempt from here went silent
+    // before, give it NO_REPLY_AGAIN_MS there too (host.log, 20 December 2026: an iPhone at home, 5.9 s to the relay),
+    // and say so when one goes silent here, for the next attempt.
+    const hiWait = this.near ? (this.deadBefore ? NO_REPLY_AGAIN_MS : NEAR_HI_TIMEOUT_MS) : HI_TIMEOUT_MS;
+    try {
+      return await this.next(['hi'], hiWait, 'webrtc');
+    } catch (e) {
+      if (this.near && e?.kind === 'webrtc' && this.via !== 'relay') this.onDirect(true);
+      throw e;
+    }
+  }
+
   // A direct attempt that hears nothing back at all (deadpath.js) goes by the Mac's Worker relay after NO_REPLY_MS,
   // not after the 16–20 s the browser (or the wait for the hi) takes to give up.
   _watchForReply() {
     const pc = this.pc;
+    const wait = this.deadBefore ? NO_REPLY_AGAIN_MS : NO_REPLY_MS;
     setTimeout(async () => {
       if (this.closed || this.pc !== pc || !pc) return;
       let stats;
       try { stats = await pc.getStats(); } catch { return; }
       if (this.closed || this.pc !== pc || noReplyYet(stats) !== true) return;
-      this.log(`no reply to any direct connection check in ${NO_REPLY_MS / 1000} s: trying the Mac’s Worker relay`);
+      this.log(`no reply to any direct connection check in ${wait / 1000} s: trying the Mac’s Worker relay`);
+      this.onDirect(true);
       this._shutdown(new PerchError('webrtc', { message: 'no reply to direct connection checks' }));
-    }, NO_REPLY_MS);
+    }, wait);
   }
 
   _linkState(state) {
     if (this.closed) return;
     if (state === 'connected') {
+      // How long a direct path that works took to come up after the answer (tests: NO_REPLY_AGAIN_MS's margin).
+      if (this.linkMs == null && this._answeredAt) this.linkMs = Date.now() - this._answeredAt;
       clearTimeout(this._lostTimer);
       this._lostTimer = null;
       this.onlink('connected');
@@ -733,8 +787,18 @@ export class Connection {
     clearTimeout(this._lostTimer);
     for (const w of this.waiters.splice(0)) { clearTimeout(w.timer); w.reject(err); }
     this._rejectFailed(err);
-    try { this.rdv?.close(); } catch {}
+    const rdv = this.rdv;
     this.rdv = null;
+    if (rdv && this._answeredOn && !this.live && err.kind !== 'denied') {
+      // Answered but never connected (a direct attempt that heard nothing back, before going by the relay; or given
+      // up): say so, so the Mac frees the place this sign-in holds among those it lets wait, rather than for the 2
+      // minutes a sign-in may take. Then the rendezvous closes.
+      const { topic, key } = this._answeredOn;
+      Promise.race([rdv.send(topic, key, { t: 'cancel', sid: this.sid, reason: err.kind ?? 'cancelled' }), sleep(2000)])
+        .catch(() => {}).finally(() => { try { rdv.close(); } catch {} });
+    } else {
+      try { rdv?.close(); } catch {}
+    }
     for (const ch of Object.values(this.channels)) { ch.onmessage = ch.onclose = null; try { ch.close(); } catch {} }
     try { this.stopMic(); } catch {}
     try { this.pc?.close(); } catch {}

@@ -468,6 +468,12 @@ A launcher file made in Setup (Backup sign-in › Download a launcher) opens
 uses the name only to fill in the backup sign-in form and the relay only as one more meeting point (it must pass
 `relayBase`, like any relay), and takes both out of the address straight away, with the rest of the fragment.
 
+A relay named in a link is trusted no more than a public broker, since anyone can make a link: it only carries sealed
+envelopes, the Mac still has to prove itself (its keys and certificate pin, or for the backup sign-in the OPAQUE
+session key in the binding, which only the real Mac's password record gives), the page never saves it (only a relay the Mac
+itself names in `ready`, after sign-in, is remembered), and media goes through a relay only when the Mac's own offer
+names one. A link naming a stranger's relay can at most fail to pass messages on, and the other brokers still do.
+
 ## Test mode
 
 With `PERCH_TEST=1` the host also honours `PERCH_HOME`, `PERCH_SECRETS=file`, `PERCH_BROKERS` (comma list),

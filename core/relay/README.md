@@ -24,8 +24,10 @@ Nothing to install.
 4. On your Mac, open Perch's **Setup**, go to **Connection › Worker relay, no card needed**, paste the address and
    choose **Connect**. On a Windows PC, the same in Roost's **Control Center**.
 
-The copy downloads the Perch website from this repository's `main` branch when it builds (`build-site.mjs`), so the
-relay serves the current website. Pushing to your copy's repository (or **Retry build** in Cloudflare) rebuilds it.
+The copy downloads the Perch website from this repository's newest release when it builds (`build-site.mjs`): the
+exact commit the release names, never whatever is on `main` at the time. If that download fails, the build stops and
+Cloudflare keeps serving the relay's last working version. Pushing to your copy's repository (or **Retry build** in
+Cloudflare) rebuilds it with the newest release.
 
 ### Or with Node.js
 

@@ -151,7 +151,7 @@ export class Viewer {
     this._wirePlacement();
     this._wireShape();
 
-    this._applyStatus({ locked: this.ready.locked, input: this.ready.input });
+    this._applyStatus({ locked: this.ready.locked, unlock: this.ready.unlock, input: this.ready.input });
     this._offerUpdate(this.ready.update);
     const q = choiceOf(this.prefs.get('quality'));
     this._showQuality(q in QUALITY && !this.guest ? q : choiceOf(this.ready.quality));
@@ -400,8 +400,12 @@ export class Viewer {
     if ('locked' in st) {
       if (st.locked) {
         this.banners.show('locked', { kind: 'info', icon: 'lock', title: 'Your PC is locked.',
-          body: "Windows usually lets only someone at the PC type its PIN. Unlock it there and you'll see it here again." });
-        if (this.touchFirst && this.inputAllowed !== false && document.activeElement !== this.$('softkbd')) {
+          body: this.guest ? 'The picture comes back when its owner unlocks it.'
+            : this.status.unlock ? 'Type its PIN or password here.'
+            // (A Roost from before the helper says nothing of it, and has no such setting.)
+            : this.status.unlock === undefined ? "Windows usually lets only someone at the PC type its PIN. Unlock it there and you'll see it here again."
+            : "Windows hides its lock screen from Roost. Unlock it at the PC, or turn on “Unlock this PC from your devices” in Roost's settings there first." });
+        if (this.status.unlock && this.touchFirst && this.inputAllowed !== false && document.activeElement !== this.$('softkbd')) {
           this._inviteKeyboard('Tap to type the password', { stay: true });
         }
       } else {

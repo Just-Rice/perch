@@ -860,6 +860,29 @@ npx wrangler deploy --name roost-relay</pre>
         <p class="msg bad" id="adminError" role="alert" hidden></p>
       </section>
 
+      <!-- The lock screen helper -->
+      <section class="card" id="lockScreenCard" aria-labelledby="hLockScreen">
+        <div class="card-head">
+          <span class="card-icon" aria-hidden="true"><svg class="i"><use href="#i-lock"/></svg></span>
+          <div>
+            <h2 id="hLockScreen">Unlock this PC from your devices</h2>
+            <p class="muted">Windows hides its lock screen from ordinary apps, so Roost can't show it or type your PIN
+              there. This adds a small Windows service that can.</p>
+          </div>
+          <span class="chip status" id="lockScreenChip" data-tone="neutral">Off</span>
+        </div>
+        <div class="settings">
+          <label class="setting" for="setLockScreen">
+            <span class="setting-text"><b>Show the lock screen and let me type there</b>
+              <span class="muted" id="lockScreenHint">It only works while the PC is locked, and your PIN or password is still
+                needed. Windows asks you once to allow it.</span></span>
+            <input type="checkbox" role="switch" id="setLockScreen" aria-describedby="lockScreenHint">
+          </label>
+        </div>
+        <p class="small muted" id="lockScreenStatus" role="status"></p>
+        <p class="msg bad" id="lockScreenMsg" role="alert" hidden></p>
+      </section>
+
       <!-- Startup and power -->
       <section class="card" id="settingsCard" aria-labelledby="hSettings">
         <div class="card-head">
@@ -918,7 +941,7 @@ npx wrangler deploy --name roost-relay</pre>
             <span class="setting-icon" aria-hidden="true"><svg class="i"><use href="#i-lock"/></svg></span>
             <span class="setting-text"><b>Lock your PC when a session ends</b>
               <span class="muted">When you disconnect, Windows goes to its lock screen, so nobody can use what you left open. You then
-                have to unlock it at the PC: Roost can't type on Windows' own PIN screen.</span></span>
+                have to unlock it at the PC, unless "Unlock this PC from your devices" is on.</span></span>
             <input type="checkbox" role="switch" id="setLock" data-setting="lockOnDisconnect">
           </label>
           <div class="setting">

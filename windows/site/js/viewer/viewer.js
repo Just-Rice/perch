@@ -402,6 +402,8 @@ export class Viewer {
         this.banners.show('locked', { kind: 'info', icon: 'lock', title: 'Your PC is locked.',
           body: this.guest ? 'The picture comes back when its owner unlocks it.'
             : this.status.unlock ? 'Type its PIN or password here.'
+            // (A Roost from before the helper says nothing of it, and has no such setting.)
+            : this.status.unlock === undefined ? "Windows usually lets only someone at the PC type its PIN. Unlock it there and you'll see it here again."
             : "Windows hides its lock screen from Roost. Unlock it at the PC, or turn on “Unlock this PC from your devices” in Roost's settings there first." });
         if (this.status.unlock && this.touchFirst && this.inputAllowed !== false && document.activeElement !== this.$('softkbd')) {
           this._inviteKeyboard('Tap to type the password', { stay: true });

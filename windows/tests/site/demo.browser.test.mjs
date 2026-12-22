@@ -837,6 +837,9 @@ test('phone: tapping a text box on the PC brings up the keyboard (Android) or as
   await page.eval(`window.__roost.demoSession.onmessage({ t: 'status', locked: true, unlock: false })`);
   assert.match(await page.text('#banners [data-id="locked"]'), /Unlock it at the PC/);
   assert.equal(await page.eval(`document.getElementById('kbdFab').classList.contains('invite')`), false, 'nothing to type into');
+  assert.match(await page.text('#banners [data-id="locked"]'), /turn on .Unlock this PC/);
+  await page.eval(`window.__roost.demoSession.onmessage({ t: 'status', locked: true, unlock: undefined })`);
+  assert.doesNotMatch(await page.text('#banners [data-id="locked"]'), /turn on/, 'an older Roost has no such setting');
   await page.eval(`window.__roost.demoSession.onmessage({ t: 'status', locked: true, unlock: true })`);
   assert.match(await page.text('#banners [data-id="locked"]'), /Type its PIN or password here/);
   assert.equal(await page.text('#kbdFabLabel'), 'Tap to type the password');

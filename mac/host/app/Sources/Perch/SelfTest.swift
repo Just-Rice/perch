@@ -365,9 +365,9 @@ enum SelfTest {
     }
 
     private static func opus() {
-        let first = OpusEncoder.prepare(), again = OpusEncoder.prepare()
-        check("opus: the encoder is made ready ahead of time", first != nil && again != nil, "\(String(describing: first)), \(String(describing: again))")
-        print("     (the first \(first ?? -1) ms, again \(again ?? -1) ms)")
+        let firstMs = OpusEncoder.prepare(), nextMs = OpusEncoder.prepare()
+        check("opus: the encoder is made ready ahead of time", firstMs != nil && nextMs != nil, "\(String(describing: firstMs)), \(String(describing: nextMs))")
+        print("     (the first \(firstMs ?? -1) ms, again \(nextMs ?? -1) ms)")
         let enc: OpusEncoder, dec: OpusDecoder
         do { enc = try OpusEncoder(); dec = try OpusDecoder() } catch { check("opus codec created", false, "\(error)"); return }
         let tone = ToneGenerator(frequency: 440, amplitude: 0.2)

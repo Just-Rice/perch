@@ -21,6 +21,7 @@ final class AppController: NSObject, NSApplicationDelegate, @unchecked Sendable 
     private var link: HostProcess?
     private var restarts = 0
     private var restartTimer: DispatchWorkItem?
+    private var keepReady: KeepReady?
     private var lastHostStatus: Int32?
 
     private let curtain = Curtain()
@@ -125,6 +126,14 @@ final class AppController: NSObject, NSApplicationDelegate, @unchecked Sendable 
                 Task { if let ms = await ScreenCapturer.prepare() { Log.shared.info("screen capture ready (\(ms) ms)") } }
             }
         }
+
+        // And kept ready between viewers (KeepReady).
+        let ready = KeepReady(every: 30, wanted: { [weak self] in
+            guard let self else { return false }
+            return !self.capture.isCapturing && KeepReady.onMains
+        })
+        ready.start()
+        keepReady = ready
 
         if !options.noUI {
             let m = StatusMenu()
@@ -705,6 +714,7 @@ final class AppController: NSObject, NSApplicationDelegate, @unchecked Sendable 
         shuttingDown = true
         Log.shared.info("quitting")
         restartTimer?.cancel()
+        keepReady?.stop()
         watch.stop()
         menu?.remove()
         input.releaseAll(wait: true)

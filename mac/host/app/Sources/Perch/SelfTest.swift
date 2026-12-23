@@ -24,6 +24,7 @@ enum SelfTest {
         ipcFraming()
         annexBConversion()
         h264Encode()
+        keepReady()
         opus()
         micPlayer()
         inputPlanning()
@@ -333,6 +334,23 @@ enum SelfTest {
     }
 
     // MARK: Opus
+
+    private static func keepReady() {
+        let lock = NSLock()
+        var touches = 0, idle = true
+        let k = KeepReady(every: 0.05, wanted: { lock.withLock { idle } }, touch: { lock.withLock { touches += 1 } })
+        k.start()
+        Thread.sleep(forTimeInterval: 0.6)
+        let quiet = lock.withLock { () -> Int in idle = false; return touches }
+        Thread.sleep(forTimeInterval: 0.3)
+        let busy = lock.withLock { () -> Int in idle = true; return touches - quiet }
+        k.stop()
+        let atStop = lock.withLock { touches }
+        Thread.sleep(forTimeInterval: 0.2)
+        let after = lock.withLock { touches } - atStop
+        check("the encoders are kept ready while nobody is connected, and left alone otherwise",
+              quiet >= 2 && busy <= 1 && after == 0, "\(quiet) idle, \(busy) in use, \(after) once stopped")
+    }
 
     /// The viewer's microphone: packets in order are decoded and counted, late and repeated ones are dropped, and a
     /// dry run (every test) never opens a sound output.

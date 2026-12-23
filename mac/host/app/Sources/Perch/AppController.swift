@@ -115,6 +115,10 @@ final class AppController: NSObject, NSApplicationDelegate, @unchecked Sendable 
         DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + 1) {
             if let ms = H264Encoder.prepareHardware() { Log.shared.info("video encoder ready (\(ms) ms)") }
         }
+        // And the sound's (OpusEncoder.prepare).
+        DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + 1) {
+            if let ms = OpusEncoder.prepare() { Log.shared.info("sound encoder ready (\(ms) ms)") }
+        }
         // Likewise ScreenCaptureKit's first look at the displays (ScreenCapturer.prepare).
         if !options.synthetic {
             DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + 1) {
@@ -346,6 +350,7 @@ final class AppController: NSObject, NSApplicationDelegate, @unchecked Sendable 
             DispatchQueue.global(qos: .userInitiated).async {
                 if let ms = H264Encoder.prepareHardware() { Log.shared.info("video encoder woken for a viewer (\(ms) ms)") }
             }
+            DispatchQueue.global(qos: .userInitiated).async { OpusEncoder.prepare() }
             if !synthetic { Task.detached(priority: .userInitiated) { _ = await ScreenCapturer.prepare() } }
         case "bitrate":
             if let kbps = JSONValue.int(cmd["kbps"]) { capture.setBitrate(kbps: kbps) } else { warn("bitrate without kbps") }

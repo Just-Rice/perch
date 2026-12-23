@@ -48,6 +48,7 @@ final class AppController: NSObject, NSApplicationDelegate, @unchecked Sendable 
     private var sessionViewer: String?
     private var sessionActive = false
     private var shuttingDown = false
+    private var loggedPermissions: Permissions?
     private var signalSources: [DispatchSourceSignal] = []
     /// App Nap would otherwise throttle a menu bar app with no windows: timers fire minutes late (a 2 s host restart
     /// took 12 minutes in testing), sign-ins answer slowly and capture stutters. Held for the app's whole life; it
@@ -100,7 +101,11 @@ final class AppController: NSObject, NSApplicationDelegate, @unchecked Sendable 
         input.onEcho = { [weak self] e in self?.sendEvent(e) }
         input.onTextFocus = { [weak self] e in self?.sendEvent(e) }
 
-        watch.onPermissions = { [weak self] p in self?.sendEvent(["e": "permissions", "screen": p.screen, "accessibility": p.accessibility]) }
+        watch.onPermissions = { [weak self] p in
+            self?.logPermissions(p)
+            self?.sendEvent(["e": "permissions", "screen": p.screen, "accessibility": p.accessibility])
+        }
+        logPermissions(watch.permissions)
         watch.onLock = { [weak self] locked in
             self?.input.lockChanged(locked)
             self?.sendEvent(["e": "lock", "locked": locked])
@@ -201,6 +206,13 @@ final class AppController: NSObject, NSApplicationDelegate, @unchecked Sendable 
         Log.shared.info("host started: \(node) \(script) (pid \(h.pid))")
         menu?.setProblem(nil)
         sendHello()
+    }
+
+    /// Said at launch and when it changes: without Accessibility a viewer sees the Mac and can't type or click.
+    private func logPermissions(_ p: Permissions) {
+        guard loggedPermissions != p else { return }
+        loggedPermissions = p
+        Log.shared.info("permissions: Screen Recording \(p.screen ? "on" : "OFF"), Accessibility \(p.accessibility ? "on" : "OFF")")
     }
 
     private func sendHello() {

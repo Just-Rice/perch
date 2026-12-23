@@ -20,6 +20,7 @@ enum SelfTest {
 
     static func run() -> Int32 {
         setvbuf(stdout, nil, _IOLBF, 0)
+        flags()
         keymap()
         ipcFraming()
         annexBConversion()
@@ -36,6 +37,14 @@ enum SelfTest {
         captureUnanswered()
         print("selftest: \(passed) passed, \(failed) failed")
         return failed == 0 ? 0 : 1
+    }
+
+    // MARK: command-line flags
+
+    private static func flags() {
+        let v = Options.parse(["--version"]), stray = Options.parse(["-NSDocumentRevisionsDebugMode", "YES"])
+        check("--version is known, and what isn't is ignored",
+              v.showVersion && v.ignored.isEmpty && !stray.showVersion && stray.ignored.count == 2)
     }
 
     // MARK: a capture service that doesn't answer

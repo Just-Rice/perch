@@ -564,8 +564,15 @@ mod tests {
             if let Some(f) = e.encode(&pic, false, i * 33).unwrap() { later = Some(f); }
         }
         assert!(!later.expect("some frame gets through").keyframe);
+        // Neither another frame rate nor another bitrate takes one.
+        e.set_fps(60);
         e.set_bitrate(500);
-        synthetic::draw(&mut pic, 9, None);
+        let mut went = 0;
+        for i in 5..15 {
+            synthetic::draw(&mut pic, i, None);
+            if let Some(f) = e.encode(&pic, false, 132 + (i - 4) * 17).unwrap() { assert!(!f.keyframe, "picture {i}"); went += 1; }
+        }
+        assert!(went > 0, "some get through");
         let mut key = None;
         for i in 0..10 {
             if let Some(f) = e.encode(&pic, i == 0, 400 + i * 33).unwrap() { key = Some(f); break; }

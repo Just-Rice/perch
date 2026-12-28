@@ -1598,7 +1598,7 @@ export class MediaSender {
 
   _askFirsts() {
     if (!this.echo) return;
-    this.firsts = { at: this.now(), out: new Map([[0, { from: this.now(), bytes: 0 }]]), n: 0, rtts: [], rates: [], first: Infinity, firstLate: 0, last: 0, sent: this.sentBytes, packets: this.totals.videoPackets, began: 0, missed: 0 };
+    this.firsts = { at: this.now(), out: new Map([[0, { from: this.now(), bytes: 0 }]]), n: 0, rtts: [], rates: [], first: Infinity, firstLate: 0, last: 0, sent: this.sentBytes, packets: this.totals.videoPackets, seq: this.vseq, lastAsked: this.vseq, began: 0, missed: 0 };
     this.echo(0);
   }
 
@@ -2013,14 +2013,26 @@ export class MediaSender {
   // A page of text: a big first picture, small ones, then 60 KB of sharpening within 0.2 s. On a 1 Mbit/s link that filled the
   // buffer and the echoes that would have told were lost with it; the browser asked for a whole picture, the same went out
   // again, and so on: 1.4 to 7 s of the first 10 stood still (each packet traced, 28 December 2026). So with a tenth of what
-  // was sent asked for again, the first picture's echo is enough, if late; or, if there is none, what has come through.
+  // was sent asked for again, the first picture's echo is enough, if late; or, if there is none, what has come through by now.
   _judgeMissing() {
     const q = this.firsts, t = this.now();
     if (!q?.began || t - q.at > FIRST_MS || this.bitrate.ceilingHinted || this.bitrate.lastDecrease) return;
     const share = q.missed / Math.max(1, this.totals.videoPackets - q.packets);
     if (q.missed < FIRST_MISSED || share < FIRST_MISSED_SHARE) return;
     if (q.firstLate >= FIRST_LATE_MS * 3) this._firstIsSlow(q.first, q.firstLate);
-    else if (!q.last && t - q.began >= FIRST_SILENT_MS) this._firstIsSlow((this.sentBytes - q.sent) * (1 - Math.min(1, share)) * 8 / (t - q.began), FIRST_LATE_MS * 3);
+    else if (!q.last && t - q.began >= FIRST_SILENT_MS) this._firstIsSlow(this._cameThrough() * 8 / (t - q.began - (q.rtts[0] ?? 0)), FIRST_LATE_MS * 3);
+  }
+
+  // Bytes the browser has of the first pictures: all up to the last packet it asked for, less those it asked for. (What was sent
+  // less what is missing counts the link's full buffer too: 700 and 500 kbit/s were read as 1100-1390.)
+  _cameThrough() {
+    const q = this.firsts;
+    let bytes = 0;
+    for (let i = (q.lastAsked - q.seq) & 0xffff; i > 0; i--) {
+      const seq = (q.seq + i) & 0xffff, h = this.history[seq % RESEND_HISTORY];
+      if (h?.pkt.header.sequenceNumber === seq && !h.asked) bytes += h.pkt.payload.length;
+    }
+    return bytes;
   }
 
   _firstIsSlow(kbps, late) {
@@ -2257,7 +2269,10 @@ export class MediaSender {
       if (!h || h.asked || h.pkt.header.sequenceNumber !== seq) continue;
       h.asked = true;
       this.asked.n++;
-      if (this.firsts) this.firsts.missed++;
+      const q = this.firsts;
+      if (!q) continue;
+      q.missed++;
+      if (((seq - q.lastAsked) & 0xffff) < 0x8000) q.lastAsked = seq;
     }
   }
 

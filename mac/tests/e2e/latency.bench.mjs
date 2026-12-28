@@ -27,7 +27,7 @@
 // (there is no raw wheel event, as there is for the mouse), about 10 ms, or 26 on a page that runs something for every
 // frame, as this bench's probe of the picture does (PERCH_BENCH_PROBEON=1 leaves it on) and the viewer does not.
 // PERCH_BENCH_PAGECPU=1 also measures the viewer page's main thread while the picture plays, and what it runs.
-// PERCH_BENCH_SOUND=<seconds> (with PERCH_BENCH_RELAY) also counts the holes in the relay's sound.
+// PERCH_BENCH_SOUND=<seconds> also counts the holes in the sound.
 // PERCH_BENCH_SOAK=<minutes> only plays (with some mouse moves), and once a minute says what a long session would slowly
 // spoil: the page's memory after a garbage collection, the host's and the app's, their processor use, and the frame rate.
 // PERCH_BENCH_NEWPATH=<seconds>: that long after the first picture the connection loses its path and gets a new one, and each of the 15
@@ -643,6 +643,14 @@ try {
     for (const end = Date.now() + secs * 1000; Date.now() < end; n++) { await sleep(250); ahead += (await sound()).ahead; }
     const is = await sound(), per = k => ((is[k] - was[k]) * 20 / secs).toFixed(1);
     console.log(`sound     per 20 s: ran out ${per('gaps')}, shortened ${per('cuts')}; kept waiting ${Math.round(is.hold * 1000)} ms; ${Math.round(ahead / n * 1000)} ms waiting on average`);
+  }
+  if (process.env.PERCH_BENCH_SOUND && !RELAY) {
+    // What Chrome had to make up of the sound (concealed), and how much it keeps waiting.
+    const sound = () => page.eval(`(async () => { for (const r of (await window.__perch.conn.getStats()).values()) if (r.type === 'inbound-rtp' && r.kind === 'audio') return { ...r }; })()`);
+    const secs = Number(process.env.PERCH_BENCH_SOUND), was = await sound();
+    await sleep(secs * 1000);
+    const is = await sound(), d = k => (is?.[k] ?? 0) - (was?.[k] ?? 0);
+    console.log(is ? `sound     made up ${Math.round(d('concealedSamples') / 48)} ms of ${Math.round(d('totalSamplesReceived') / 48)}, in ${d('concealmentEvents')} places (${Math.round(d('silentConcealedSamples') / 48)} ms silent); packets lost ${d('packetsLost')} of ${d('packetsReceived') + d('packetsLost')}, thrown away ${d('packetsDiscarded')}; ${Math.round(d('jitterBufferDelay') / Math.max(1, d('jitterBufferEmittedCount')) * 1000)} ms waiting` : 'sound     none');
   }
   if (process.env.PERCH_BENCH_BACK) {
     const b = await measureBack(page);

@@ -2428,6 +2428,36 @@ test('a first session on a slow link: what was lost before its first cut is not 
   m.stop();
 });
 
+test('... a page of text too: packets asked for again and the first picture\'s late answer, or none, say it', () => {
+  // `back`: when the first picture's echo comes (ms, 0: never), then `missing` of 80 packets asked for again at `at`.
+  const run = ({ back, missing, at = 480 }) => {
+    let t = 1000;
+    const video = fakeSender(1111);
+    video.rtpCache = [];
+    video.sendRtp = function (p) { this.rtpCache[p.header.sequenceNumber % 128] = p; this.sent.push(p); return Promise.resolve(); };
+    const m = new MediaSender({ video, quality: 'balanced', now: () => t, echo: () => {} });
+    const send = n => { for (let i = 0; i < n; i++) m._sendVideoPacket({ payload: Buffer.alloc(1150), marker: false }, { ts: 1 }); };
+    m.start();
+    m.waitingForKeyframe = false;
+    send(23); m._measure({ bytes: 26300, sentFrom: 1000 });
+    t = 1070; m.noteEcho(0);
+    t = 1200; send(57);
+    if (back) { t = 1000 + back; m.noteEcho(-1); }
+    t = 1000 + at;
+    video.rtcp({ type: RtcpTransportLayerFeedback.type, feedback: { count: GenericNack.count, mediaSourceSsrc: 1111, lost: video.sent.slice(-missing).map(p => p.header.sequenceNumber) } });
+    const r = { read: Math.round(m.bitrate.ceiling), again: m.waitingForKeyframe };
+    m.stop();
+    return r;
+  };
+  const late = run({ back: 281, missing: 25 });
+  assert.ok(late.read > 900 && late.read < 1100 && late.again, `1 Mbit/s: ${JSON.stringify(late)}`);
+  const none = run({ back: 0, missing: 30 });
+  assert.ok(none.read > 700 && none.read < 1200 && none.again, `no answer at all: ${JSON.stringify(none)}`);
+  for (const [what, o] of [['a quick answer: Wi-Fi lost them', { back: 90, missing: 30 }], ['late, but next to nothing lost', { back: 281, missing: 5 }], ['too soon to call it silent', { back: 0, missing: 30, at: 200 }]]) {
+    assert.deepEqual(run(o), { read: 0, again: false }, what);
+  }
+});
+
 test('... also when only what has gone out since says that the link is full, the last answer not that late', () => {
   // The same first answers, and `kb` sent by then on a link read as 1.5 Mbit/s: more than its buffer holds, or not.
   const run = kb => {

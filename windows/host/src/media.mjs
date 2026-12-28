@@ -1517,6 +1517,9 @@ const EASE_HOLD_MS = 250, HOLD_MOST_MS = 2500;
 // The same where a session goes by the viewer's memory of a poor link (ceilingHinted), once it has been clean for
 // AFRESH_FIRST_MS: a phone that remembered 300 kbit/s from its last session's bad end started at 255 and was 22 s in coming to
 // full size, on a link that carried all it was given (host.log, 27 December 2026).
+// And where the first pictures' reading still stands (earlyVerdict): a mobile link of 20 Mbit/s whose delay grew by 60 ms just then
+// was read as 2.5, the small pictures after it could never show better (noteQuicker), and it took 17 s to come back to 6
+// (latency.bench.mjs, 28 December 2026).
 const AFRESH_FIRST_MS = 1000, AFRESH_IDLE = 0.7; // ... and while less than this share of the target goes out
 const AFRESH_MS = 3000, AFRESH_UNDER = 0.5, AFRESH_STEP = 4, AFRESH_MAX_MS = 60_000, AFRESH_ANSWER_MS = 2000, AFRESH_SOON_MS = 5000;
 
@@ -1856,8 +1859,8 @@ export class MediaSender {
     if (sent > a.best || t - a.bestAt > BEST_OVER_MS) Object.assign(a, { best: sent, bestAt: t });
     if (b.lastDecrease) a.poorAt = 0; // (this session's own findings, from here on)
     else if (b.ceilingHinted && !a.poorAt) a.poorAt = t;
-    if (!this.echo || !this.enabled || !(b.lastDecrease || a.poorAt) || b.earlyVerdict) return;
-    const best = a.poorAt ? b.preset.kbps : a.best;
+    if (!this.echo || !this.enabled || !(b.lastDecrease || a.poorAt)) return;
+    const best = a.poorAt || b.earlyVerdict ? b.preset.kbps : a.best;
     if (b.target >= best * AFRESH_UNDER) {
       // (Up there, and the report after it clean: the size that goes with it at once, not two or three readings later.)
       if (a.rose > a.sized && b.lastDecrease < a.rose) { a.sized = a.rose; this.onSlow(b.target, true); }
@@ -1879,7 +1882,7 @@ export class MediaSender {
     if (!transport?.sendRtp || !last.length) return;
     const size = Math.min(PROBE_BYTES, Math.max(PROOF_BYTES, b.target * PROBE_MS / 8));
     a.at = t;
-    a.run = { at: t, lead: AFRESH_ECHO + ++a.n, behind: AFRESH_ECHO + ++a.n, bytes: 0, leadAt: 0 };
+    a.run = { at: t, best, lead: AFRESH_ECHO + ++a.n, behind: AFRESH_ECHO + ++a.n, bytes: 0, leadAt: 0 };
     this.echo(a.run.lead);
     for (let i = 0; a.run.bytes < size; i++) {
       const pkt = last[i % last.length];
@@ -1898,7 +1901,7 @@ export class MediaSender {
     // (The one ahead lost or held up, the two come back together: 24 kB in no time, on a link of 3 Mbit/s. So never less than
     // the whole of it took over an empty round trip.)
     const whole = t - r.at, empty = this.watch.rtts.length ? this._watchBase() : whole / 2;
-    if (this.bitrate.noteAfresh(r.bytes * 8 / Math.max(1, t - (r.leadAt || r.at), whole - empty), a.poorAt ? this.bitrate.preset.kbps : a.best)) a.at = a.rose = t;
+    if (this.bitrate.noteAfresh(r.bytes * 8 / Math.max(1, t - (r.leadAt || r.at), whole - empty), r.best)) a.at = a.rose = t;
     else a.wait = Math.min(AFRESH_MAX_MS, a.wait * 2);
   }
 

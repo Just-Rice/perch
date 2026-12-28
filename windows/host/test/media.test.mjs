@@ -2193,7 +2193,7 @@ test('a new path: found out as at the start of a session, whatever the old one h
 });
 
 // A session cut to `low` kbit/s after it carried 6000, on a link that now carries `rate`: a clean report a second for `secs`.
-function afterWeakSpell({ rate, low = 120, secs = 30, before = 6000, loss = () => 0, answers = true, rtt = 40, hold = () => 0, remembered = 0, busy = 1 }) {
+function afterWeakSpell({ rate, low = 120, secs = 30, before = 6000, loss = () => 0, answers = true, rtt = 40, hold = () => 0, remembered = 0, busy = 1, read = 0 }) {
   let t = 100_000, free = 0, burst = 0;
   const video = fakeSender(1111), backs = [], sizes = [], targets = [], bursts = [];
   video.dtlsTransport = { sendRtp: async payload => { burst += payload.length; free = Math.max(free, t) + payload.length * 8 / rate; } };
@@ -2207,6 +2207,7 @@ function afterWeakSpell({ rate, low = 120, secs = 30, before = 6000, loss = () =
   m.vseq = 1000;
   for (let i = 0; i < 100; i++) m.history[(901 + i) % RESEND_HISTORY] = { pkt: { header: { sequenceNumber: 901 + i }, payload: Buffer.alloc(1000) }, at: t, resentAt: -Infinity };
   if (remembered) m.bitrate.startFrom(remembered);
+  else if (read) assert.ok(m.bitrate.noteMeasured(read));
   else {
     m._tryAfresh(0);
     Object.assign(m.bitrate, { lastDecrease: t, ceiling: low, ceilingAt: t });
@@ -2249,6 +2250,17 @@ test('a poor link remembered from last time, and nothing wrong with it today: fo
   assert.ok(poor.target <= 300 && poor.bursts.length <= 5, JSON.stringify([poor.targets, poor.bursts]));
   // Busy with the first picture: nothing on top of it.
   assert.deepEqual(afterWeakSpell({ rate: 300, remembered: 300 }).bursts, []);
+});
+
+test('a fast link its first pictures made look slow, and only small ones since: found out in seconds, a slow one left alone', () => {
+  const r = afterWeakSpell({ rate: 20_000, read: 2465, busy: 0.9 });
+  assert.ok(r.target === 6000 && r.targets.at(-1)[0] < 6000 && r.ceiling === 0, JSON.stringify(r.targets));
+  assert.equal(r.bursts.length, 1);
+  for (const rate of [2465, 1000, 500]) {
+    const slow = afterWeakSpell({ rate, read: rate, busy: 0.9, secs: 60 });
+    assert.equal(slow.targets.length, 1, `${rate} kbit/s: ${JSON.stringify(slow.targets)}`);
+    assert.ok(slow.bursts.length <= 4 && slow.bursts.every(b => b[1] * 8 / rate <= 250), `${rate} kbit/s: ${JSON.stringify(slow.bursts)}`);
+  }
 });
 
 test('a weak spell over, on a link of 3 Mbit/s: up to about that, and not past it', () => {

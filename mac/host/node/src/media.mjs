@@ -75,6 +75,10 @@ export const RECENT_RESEND_SHARE = 0.3; // the last WERIFT_HISTORY packets: at m
 // too, and the picture stood still for another round trip, until the browser had asked again. Not on a link that is or just was
 // full, and at most RESEND_SHARE of the bitrate. (The browser drops the one it has.)
 const RESEND_TWICE_MS = 10;
+// An older one on a link that is or just was full: this often in all, then no more. Never at all, one whose first request was lost
+// stood the picture still for 1.2-1.8 s: asked for seven times, refused each time, though only the link's delay had changed
+// (each packet traced, 2% lost, 500 packets a second, 29 December 2026).
+const RESEND_FULL_TIMES = 2;
 const WERIFT_HISTORY = 128;
 // Loss as the browser asked for it: the share of packets it said were missing at least once, repaired or not. Its
 // reports take a repaired packet back, so on a link too slow for what it was sent, 10-35% of all packets dropped for 16
@@ -1604,7 +1608,7 @@ export class MediaSender {
         else return handle.call(video, p);
       };
     }
-    this.history = new Array(RESEND_HISTORY); // what werift sent for each sequence number: { pkt, at, resentAt }
+    this.history = new Array(RESEND_HISTORY); // what werift sent for each sequence number: { pkt, at, resentAt, times }
     this.wholeFrom = null;   // the first number of the last whole picture
     this.resendSince = -Infinity;
     this.resendBytes = 0;
@@ -2235,7 +2239,7 @@ export class MediaSender {
     // werift sends a copy of the packet with its own SSRC and payload type filled in, and keeps it (for the last 128):
     // that copy is the one to send again.
     const sent = this.video.rtpCache?.[seq % WERIFT_HISTORY];
-    this.history[seq % RESEND_HISTORY] = sent?.header?.sequenceNumber === seq ? { pkt: sent, at: this.now(), resentAt: -Infinity } : undefined;
+    this.history[seq % RESEND_HISTORY] = sent?.header?.sequenceNumber === seq ? { pkt: sent, at: this.now(), resentAt: -Infinity, times: 0 } : undefined;
     if (p.setsAgain) {
       const h = this.history[f.base % RESEND_HISTORY];
       if (h?.pkt.header.sequenceNumber === f.base) this.video.dtlsTransport?.sendRtp?.(h.pkt.payload, h.pkt.header)?.catch?.(() => {});
@@ -2253,7 +2257,7 @@ export class MediaSender {
     // Nothing from before the last whole picture, nor while one is awaited: it needs none of it. After a slow link's first
     // cut that was 45 KB in a quarter of a second, all the link takes in that time, and its buffer overflowed again.
     if (this.waitingForKeyframe) return;
-    // The older ones not while the link is full, or was a moment ago: there the loss is its buffer overflowing, and old packets sent
+    // The older ones not again and again while the link is full, or was a moment ago (RESEND_FULL_TIMES): there the loss is its buffer overflowing, and old packets sent
     // again on top of the new ones (not paced) only overflow it more. On a full 4 Mbit/s link that took the frames that
     // got sent from 2,700-2,960 a run to 1,360-2,160 and the picture from 51-60 fps to 26-43; with only a queue right
     // now held against it (it comes and goes between overflows), still 10-15 s frozen a minute in two runs of four
@@ -2275,10 +2279,11 @@ export class MediaSender {
         if (this.recentResendBytes + bytes > perSecond * RECENT_RESEND_SHARE) continue;
         this.recentResendBytes += bytes;
       } else {
-        if (full || this.resendBytes + bytes > perSecond * RESEND_SHARE) continue;
+        if ((full && h.times >= RESEND_FULL_TIMES) || this.resendBytes + bytes > perSecond * RESEND_SHARE) continue;
         this.resendBytes += bytes;
       }
       h.resentAt = t;
+      h.times++;
       this.totals.resent++;
       transport.sendRtp(h.pkt.payload, h.pkt.header)?.catch?.(() => {});
       if (full || this.watch.eased || this.twiceBytes + bytes > perSecond * RESEND_SHARE) continue;

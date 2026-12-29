@@ -1334,22 +1334,23 @@ test('sender: packets asked for again are sent from our own history, once a roun
   nack([seqs[200]]);
   assert.deepEqual(video.dtlsTransport.resent, [old, recent, old], 'not once it is older than a second');
   assert.equal(m.totals.resent, 3);
-  // Packets queueing: the link is full, and nothing more is piled on it.
+  // Packets queueing: the link is full, and little more is piled on it.
   for (let i = 0; i < 600; i++) m._sendVideoPacket({ payload: Buffer.alloc(100), marker: false }, { ts: i });
   const fresh = video.sent.map(p => p.header.sequenceNumber);
   m.bitrate.noteRtt(0.02); t += 100; m.bitrate.noteRtt(0.12); t += 100; m.bitrate.noteRtt(0.13);
-  nack([fresh.at(-400)]);
-  assert.equal(m.totals.resent, 3, 'not while packets queue');
-  nack([fresh.at(-10)]);
-  assert.equal(m.totals.resent, 4, 'but one just sent is, its picture is still waited for');
+  for (let i = 0; i < 3; i++) { nack([fresh.at(-400)]); t += 130; m.bitrate.noteRtt(0.13); }
+  assert.equal(m.totals.resent, 5, 'while packets queue an older one goes twice, however often it is asked for');
+  for (let i = 0; i < 3; i++) { nack([fresh.at(-10)]); t += 140; m.bitrate.noteRtt(0.13); }
+  assert.equal(m.totals.resent, 8, 'one just sent as often as asked for, its picture is still waited for');
   m.totals.resent = 2;
   // The queue gone, but the link was full a moment ago: not yet either. Three seconds on, again, within a budget.
   m.bitrate.fullAt = t;
   m.bitrate.queues = [0, 0];
   for (let i = 0; i < 600; i++) m._sendVideoPacket({ payload: Buffer.alloc(1000), marker: false }, { ts: i });
   const big = video.sent.map(p => p.header.sequenceNumber).slice(-600, -200);
+  for (const seq of big) m.history[seq % RESEND_HISTORY].times = 2;
   nack(big);
-  assert.equal(m.totals.resent, 2, 'not within three seconds of the link being full');
+  assert.equal(m.totals.resent, 2, 'nor a third time within three seconds of the link being full');
   t += RESEND_QUIET_MS;
   for (let i = 0; i < 600; i++) m._sendVideoPacket({ payload: Buffer.alloc(1000), marker: false }, { ts: i });
   nack(video.sent.map(p => p.header.sequenceNumber).slice(-600, -200));

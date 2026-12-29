@@ -2577,6 +2577,38 @@ test('... also when only what has gone out since says that the link is full, the
   assert.deepEqual(run(140), { cut: true, again: true }, '0.6 s of it still waiting: a fresh start');
 });
 
+test('a packet asked for again goes twice, 10 ms apart: not on a full link, nor once a whole picture is awaited, within a budget', tm => {
+  tm.mock.timers.enable({ apis: ['setTimeout'] });
+  let t = 10000;
+  const video = fakeSender(1111), resent = [];
+  video.rtpCache = [];
+  video.sendRtp = function (p) { this.rtpCache[p.header.sequenceNumber % 128] = p; this.sent.push(p); return Promise.resolve(); };
+  video.dtlsTransport = { sendRtp(_, header) { resent.push(header.sequenceNumber); return Promise.resolve(); } };
+  const m = new MediaSender({ video, quality: 'balanced', now: () => t });
+  m.start();
+  m.waitingForKeyframe = false;
+  const f = { ts: t };
+  for (let i = 0; i < 100; i++) m._sendVideoPacket({ payload: Buffer.alloc(1000), marker: false }, f);
+  const seqs = video.sent.map(p => p.header.sequenceNumber);
+  const after = lost => { resent.length = 0; m._resend(lost); const first = resent.length; tm.mock.timers.tick(10); return [first, resent.length]; };
+  assert.deepEqual(after([seqs[90], seqs[91]]), [2, 4]);
+  assert.deepEqual(resent, [seqs[90], seqs[91], seqs[90], seqs[91]], 'the same ones');
+  assert.equal(m.totals.resent, 2, 'counted once');
+  m.bitrate.fullAt = t;
+  assert.deepEqual(after([seqs[92]]), [1, 1], 'a link that was just full has no room for it');
+  m.bitrate.fullAt = -Infinity;
+  resent.length = 0;
+  m._resend([seqs[93]]);
+  m.waitingForKeyframe = true;
+  tm.mock.timers.tick(10);
+  assert.equal(resent.length, 1, 'a whole picture is on its way instead');
+  m.waitingForKeyframe = false;
+  t += 1000;
+  m.bitrate.target = 800; // a twentieth of it: five packets a second
+  assert.deepEqual(after(seqs.slice(-20)), [20, 25], 'no more than a twentieth of the bitrate');
+  m.stop();
+});
+
 test('packets a whole picture has replaced are not sent again, nor any while one is awaited', () => {
   let t = 10000;
   const video = fakeSender(1111), resent = [];

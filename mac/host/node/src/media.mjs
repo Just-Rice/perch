@@ -71,6 +71,10 @@ export const RESEND_MAX_AGE_MS = 1000;
 export const RESEND_QUIET_MS = 3000; // ... not within this long of the link being full
 export const RESEND_SHARE = 0.05;    // ... and at most this share of the bitrate
 export const RECENT_RESEND_SHARE = 0.3; // the last WERIFT_HISTORY packets: at most this share, on a full link too
+// Each goes twice, the second RESEND_TWICE_MS later: with 2% lost each way (a phone's network) one in fifty of these was lost
+// too, and the picture stood still for another round trip, until the browser had asked again. Not on a link that is or just was
+// full, and at most RESEND_SHARE of the bitrate. (The browser drops the one it has.)
+const RESEND_TWICE_MS = 10;
 const WERIFT_HISTORY = 128;
 // Loss as the browser asked for it: the share of packets it said were missing at least once, repaired or not. Its
 // reports take a repaired packet back, so on a link too slow for what it was sent, 10-35% of all packets dropped for 16
@@ -1604,6 +1608,7 @@ export class MediaSender {
     this.wholeFrom = null;   // the first number of the last whole picture
     this.resendSince = -Infinity;
     this.resendBytes = 0;
+    this.twiceBytes = 0;
     this.subs = [];
     if (video?.onPictureLossIndication) {
       this.subs.push(video.onPictureLossIndication.subscribe(() => {
@@ -2257,9 +2262,10 @@ export class MediaSender {
     // And never more than RESEND_SHARE of the bitrate: Wi-Fi's bursts needed under 1%.
     const t = this.now();
     const full = this.bitrate.queueMs >= QUEUE_HINT_MS || t - this.bitrate.fullAt < RESEND_QUIET_MS;
-    if (t - this.resendSince >= 1000) { this.resendSince = t; this.resendBytes = 0; this.recentResendBytes = 0; }
+    if (t - this.resendSince >= 1000) { this.resendSince = t; this.resendBytes = 0; this.recentResendBytes = 0; this.twiceBytes = 0; }
     const perSecond = this.bitrate.target * 1000 / 8;
     const gap = Math.max(20, (this.bitrate.rtt || 0) * 1000);
+    const twice = [];
     for (const seq of lost) {
       const h = this.history[seq % RESEND_HISTORY];
       if (!h || h.pkt.header.sequenceNumber !== seq || t - h.at > RESEND_MAX_AGE_MS || t - h.resentAt < gap) continue;
@@ -2275,7 +2281,15 @@ export class MediaSender {
       h.resentAt = t;
       this.totals.resent++;
       transport.sendRtp(h.pkt.payload, h.pkt.header)?.catch?.(() => {});
+      if (full || this.watch.eased || this.twiceBytes + bytes > perSecond * RESEND_SHARE) continue;
+      this.twiceBytes += bytes;
+      twice.push(h.pkt);
     }
+    if (!twice.length) return;
+    setTimeout(() => {
+      if (!this.enabled || this.waitingForKeyframe || this.watch.eased) return;
+      for (const p of twice) this.video.dtlsTransport?.sendRtp?.(p.payload, p.header)?.catch?.(() => {});
+    }, RESEND_TWICE_MS).unref?.();
   }
 
   // The ids the browser agreed for the header extensions the Mac fills in itself (0: not agreed, nothing added).

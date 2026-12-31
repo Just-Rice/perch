@@ -14,7 +14,7 @@
 // 10-minute cache has run out, which for a page opened now and then it nearly always has (December 2026).
 const PAGES = {
   'connect.html': {
-    'version': '0cd92d54a13b3291',
+    'version': '5069e52e042b9dec',
     'files': {
       'img/icon.svg': '14b1bcdbe68fe0be',
       'app.webmanifest': '5d92efbadc48abbe',
@@ -80,7 +80,7 @@ const PAGES = {
       'js/viewer/ownpointer.js': '442ff9030b4f010e',
       'js/viewer/away.js': '8d2c131cfe335a47',
       'js/viewer/stall.js': '0b1b28b37f90b9f3',
-      'js/viewer/sharper.js': 'c882e98d6e7ffe11',
+      'js/viewer/sharper.js': 'af74653757064355',
       'js/viewer/displays.js': '0c81eed60cfe0cf3',
       'js/viewer/keys.js': '9cbad713c2cfcc0d',
       'js/viewer/shortcuts.js': '923f8413f0b06210',
@@ -92,7 +92,7 @@ const PAGES = {
     }
   },
   'windows/connect.html': {
-    'version': 'b0c57677ec37bc94',
+    'version': '1dc239fd66cc0365',
     'files': {
       'windows/img/icon.svg': '4b5e1119b2797e1a',
       'windows/app.webmanifest': '8d76459d144faf50',
@@ -140,16 +140,17 @@ const PAGES = {
       'windows/css/viewer.css': '4ffb197a0cccc5c6',
       'windows/css/platform.css': 'a81024046cd583f3',
       'windows/js/platform.js': '0c5a35b6260841e4',
-      'windows/js/viewer/viewer.js': '59504b238deeb2e6',
-      'windows/js/viewer/pointer.js': '696b56b8602f75fd',
+      'windows/js/viewer/viewer.js': 'b9c9169cfb14900b',
+      'windows/js/viewer/pointer.js': 'cd609d0cacc52995',
       'windows/js/viewer/keyboard.js': 'ce9f72d89720e5f5',
       'windows/js/viewer/banners.js': 'df730be026f13468',
       'windows/js/viewer/palette.js': 'd9cf1982da2bfa6b',
-      'windows/js/viewer/stats.js': '1ca46783dc3b7d34',
+      'windows/js/viewer/stats.js': '94bdf634b47ccfef',
       'windows/js/viewer/ownpointer.js': '442ff9030b4f010e',
       'windows/js/viewer/away.js': '8d2c131cfe335a47',
       'windows/js/viewer/stall.js': '0b1b28b37f90b9f3',
-      'windows/js/viewer/sharper.js': 'c882e98d6e7ffe11',
+      'windows/js/viewer/sharper.js': 'af74653757064355',
+      'windows/js/viewer/still.js': '98c3ede1372be2e9',
       'windows/js/viewer/displays.js': 'd6b25e22b768cd8b',
       'windows/js/viewer/keys.js': 'ea5f8678c6232363',
       'windows/js/viewer/shortcuts.js': 'cc7651ed61986c91',

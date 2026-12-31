@@ -298,6 +298,8 @@ impl H264 {
         Ok(())
     }
 
+    pub fn kbps(&self) -> u32 { self.kbps }
+
     /// Whether it is set for a moving picture now rather than for a screen.
     pub fn moving(&self) -> bool { self.content.moving }
 
@@ -358,6 +360,22 @@ impl H264 {
             data.extend_from_slice(unsafe { std::slice::from_raw_parts(layer.pBsBuf, total) });
         }
         Ok((self.out.eFrameType, data))
+    }
+
+    /// One whole picture by itself, everywhere as fine as `qp`, in the High profile (WebCodecs plays it, not the video's own decoder).
+    pub fn still(pic: &I420, qp: u8) -> Result<Vec<u8>, String> {
+        let (w, h) = (pic.width, pic.height);
+        let cores = std::thread::available_parallelism().map(|n| n.get()).unwrap_or(1);
+        let mut p = params(w, h, 1, 50_000, Some(qp), Complexity::Medium, Self::slices_for(cores));
+        p.iMinQp = p.iMaxQp;
+        cabac(&mut p);
+        let mut enc = Raw::new()?;
+        enc.init(&p)?;
+        let mut one = Self { enc, out: Default::default(), width: w, height: h, fps: 1, kbps: 50_000, max_qp: Some(qp), high: true, slices: Self::slices_for(cores),
+            force_next: true, content: Default::default(), pace: Default::default() };
+        let (_, data) = one.encode_raw(pic, 0)?;
+        if data.is_empty() { return Err("encode: nothing came of it".into()); }
+        Ok(data)
     }
 
     /// A new target bitrate on the running encoder (no keyframe needed).

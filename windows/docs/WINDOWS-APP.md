@@ -45,7 +45,7 @@ With `ROOST_SECRETS=file` (tests, and any platform without roost.exe) the host u
 ```
 {app:"Roost", version, ipc:1, os:"windows", osVersion:"10.0.22631", arch:"x64"|"arm64", synthetic,
  soundTap, permissions:{screen:true, accessibility:true, elevated}, displays, loginItem,
- features:{curtain, encoder:"Media Foundation (NVIDIA)"|"OpenH264"|…, elevatedTask}}
+ features:{curtain, encoder:"Media Foundation (NVIDIA)"|"OpenH264"|…, elevatedTask, still}}
 ```
 
 - Windows has no Screen Recording or Accessibility permission: `screen` and `accessibility` are always true.
@@ -55,6 +55,7 @@ With `ROOST_SECRETS=file` (tests, and any platform without roost.exe) the host u
 - `soundTap`: the PC's own speakers can be turned down while a viewer listens (true on Windows 10 2004+).
 - `features.curtain`: the black-out curtain can be left out of the picture (`WDA_EXCLUDEFROMCAPTURE`, Windows 10
   2004+). Without it the privacy curtain is refused.
+- `features.still`: it makes still pictures (PROTOCOL.md, “Still pictures”).
 - `hidden`: the PC is still black and silent from a session before this host started (the `hideStay` setting).
 - `session` also carries `stay` (leave the curtain up and the speakers off when the session ends) and `speakers`.
 
@@ -69,6 +70,9 @@ coordinates (0..1 of the picture) map onto the same pixels.
 | | |
 |---|---|
 | command `elevation {on}` | on: register the "highest privileges" scheduled task and restart elevated through it (Windows asks once, with UAC); off: remove it and go back to the Run key. Answered by event `elevation {ok, elevated, task, error?}`. |
+| command `stills {edge}` | the longest side a still picture may have beside a smaller running one, 0 for none (capture stopping ends them too). Made 0.4 s after the screen last changed, when at least 1.2 times as large, and handed over as a STILL frame. |
+| event `still-changed {id, on, off, share}` | the blocks no longer as in still `id`, those that are again, and how much of the picture (0–1) isn’t. |
+| event `still-stale {share}` | more than a quarter of it has changed: it isn’t shown any more. |
 | event `elevation {elevated, task}` | also sent after HELLO |
 | command `lock-screen {on}` | on: install the lock screen helper (below); off: remove it. Windows asks for an administrator each time. Answered with the event `lock-screen {ok, on, error?}`. HELLO's `features.lockScreen` says whether it is there. |
 | command `request-permission`, `reset-permission` | answered at once with `permissions` / `permission-reset {ok:false, error:"Not needed on Windows."}` |

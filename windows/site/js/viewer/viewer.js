@@ -20,6 +20,7 @@ import { Away, PROBE_MS, PROBE_RENEW_MS, PROBE_MOST_MS } from './away.js';
 import { touchpadOn } from './touchpad.js';
 import { StallWatch, videoCounts, STALL_CHECK_MS } from './stall.js';
 import { Sharper } from './sharper.js';
+import { StillIn, stillsWork } from './still.js';
 import { arrangement, neighbour, entryPoint, EdgeFlip, EDGE_DWELL_MS } from './displays.js';
 import { errorMessage } from '../ui/messages.js';
 import { fillIcons, setIcon } from '../ui/icons.js';
@@ -132,6 +133,7 @@ export class Viewer {
       ctrlHeld: () => !!this.keys?.ctrlHeld(), pinches: () => !!session.caps?.includes('pinch'),
       mouseSpeed: () => this.prefs.get('mouseSpeed'),
       onEdge: (p, push, locked) => this._edge(p, push, locked),
+      onScrolled: () => this.sharper?.hold(),
       onMoved: p => { this.ownPointer.moved(p.x, p.y); this._touchpadNote(); },
     });
     // On a phone the page draws the PC's pointer itself, on PCs that can leave it out of the picture (_drawsPointer).
@@ -141,10 +143,12 @@ export class Viewer {
     });
     // A picture smaller than its place here (a slow link) is drawn larger by the page itself, with its type kept sharp.
     this.sharper = new Sharper({
-      video: this.video, wanted: () => this.prefs.get('sharpen'), log: this.log,
+      video: this.video, wanted: () => this.prefs.get('sharpen'), log: this.log, failed: () => this._sayStills(),
       picture: () => ({ width: this.surface.clientWidth, height: this.surface.clientHeight, shape: this._shape(), pan: this.pan,
         zoom: this.view.scale, ratio: window.devicePixelRatio || 1 }),
     });
+    // While the PC's screen stands still: a picture of it as large as it is shown here, over the small one.
+    this.stills = new StillIn({ show: s => this.sharper?.setStill(s), changed: s => this.sharper?.setStill(s), log: this.log });
     this.keys = new KeyboardInput({
       surface: this.surface, softkbd: this.$('softkbd'), keysBar: this.$('keysBar'), session,
       swapCtrlCmd: () => !!this.prefs.get('swapCtrlCmd'), enabled, onActivity: activity,
@@ -289,6 +293,7 @@ export class Viewer {
     this.ownPointer?.remove();
     this.sharper?.remove();
     this.sharper = null;
+    this.stills?.clear();
     this.keys?.detach();
     this.palette?.detach();
     for (const [el, type, fn, opts] of this.listeners) el.removeEventListener(type, fn, opts);
@@ -334,6 +339,12 @@ export class Viewer {
     } else if (m.t === 'status') {
       this._rememberLink(m);
       this._applyStatus(m);
+    } else if (m.t === 'still-part') {
+      this.stills.part(m);
+    } else if (m.t === 'still-changed') {
+      this.stills.changed(m);
+    } else if (m.t === 'still-off') {
+      this.stills.clear();
     } else if (m.t === 'clip-part') {
       this._clipPartIn(m);
     } else if (m.t === 'clip') {
@@ -901,7 +912,7 @@ export class Viewer {
     const panel = this.$('stats');
     if (panel.hidden) return;
     const route = this.session.via === 'relay' ? 'worker' : selectedRoute(report);
-    const lines = statsLines(sum, { pingMs: this.pingMs, decoder: snap.video?.decoder, route, sharpened: !!this.sharper?.on });
+    const lines = statsLines(sum, { pingMs: this.pingMs, decoder: snap.video?.decoder, route, sharpened: !!this.sharper?.on, still: !!this.sharper?.showsStill });
     if (this.status.fps != null || this.status.kbps != null) {
       lines.push(['PC sends', `${this.status.fps ?? '–'} fps, ${this.status.kbps ?? '–'} kbit/s`]);
     }
@@ -1675,6 +1686,15 @@ export class Viewer {
     el.classList.add('charging');
   }
 
+  // Whether the PC is to send still pictures (still.js): where the page can draw them, and is to.
+  async _sayStills() {
+    if (this.guest || !this.session.caps?.includes('stills')) return;
+    const on = !!this.prefs.get('sharpen') && !this.sharper?.failed && await stillsWork();
+    if (this.over || !!this.saidStills === on) return;
+    this.saidStills = on;
+    this.session.send({ t: 'stills', on });
+  }
+
   // Tells the PC how big its picture is on this screen, in real pixels, so it doesn't send more than can be shown
   // (a phone needs far fewer than a desktop monitor, and fewer pixels means a smoother picture on the same link).
   // Zooming in asks for up to twice as many. Sent a moment after things settle, and only when it changed. The first
@@ -1699,6 +1719,7 @@ export class Viewer {
       const hint = this.lastViewEdge ? null : this._linkHint();
       if (!this.lastViewEdge) rememberView(this.prefs, this.hi?.name, edge, [vw, vh], [box.width, box.height]); // for the next sign-in (lastview.js)
       this.lastViewEdge = edge;
+      this._sayStills();
       this.session.send({ t: 'view', edge, ...(hint ? { kbps: hint } : {}), ...(this.session.caps.includes('pointer') ? { pointer: !own } : {}) });
     }, this.lastViewEdge ? 600 : 0);
   }
@@ -2136,7 +2157,7 @@ export class Viewer {
     $('optAutoReconnect').checked = !!this.prefs.get('autoReconnect');
     this._on($('optAutoReconnect'), 'change', e => this.prefs.set('autoReconnect', e.target.checked));
     $('optSharpen').checked = !!this.prefs.get('sharpen');
-    this._on($('optSharpen'), 'change', e => { this.prefs.set('sharpen', e.target.checked); this.sharper?.update(); });
+    this._on($('optSharpen'), 'change', e => { this.prefs.set('sharpen', e.target.checked); this.sharper?.update(); this._sayStills(); });
   }
 
   _renderKeys() {

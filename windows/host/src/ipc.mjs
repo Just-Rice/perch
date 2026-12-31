@@ -7,7 +7,7 @@
 import { EventEmitter } from 'node:events';
 
 export const T = Object.freeze({
-  HELLO: 0x01, VIDEO: 0x02, AUDIO: 0x03, EVENT: 0x04, COMMAND: 0x10, INPUT: 0x11, MIC: 0x12,
+  HELLO: 0x01, VIDEO: 0x02, AUDIO: 0x03, EVENT: 0x04, STILL: 0x05, COMMAND: 0x10, INPUT: 0x11, MIC: 0x12,
 });
 const KNOWN = new Set(Object.values(T));
 
@@ -37,6 +37,9 @@ export function parseVideo(payload) {
   if (payload.length < 10) return null;
   return { keyframe: (payload[0] & 1) === 1, ptsUs: Number(payload.readBigUInt64BE(1)), data: payload.subarray(9) };
 }
+
+// STILL: u32 BE number · u16 BE width · u16 BE height of the running picture · one whole H.264 picture (Annex B, High
+// profile), larger than that one (still.mjs).
 
 // AUDIO: u64 BE pts in µs · one Opus packet.
 export function encodeAudio({ ptsUs, data }) {
@@ -163,6 +166,8 @@ export class HostIpc extends EventEmitter {
       } else if (type === T.AUDIO) {
         const a = parseAudio(payload);
         if (a) this.emit('audio', a);
+      } else if (type === T.STILL) {
+        if (payload.length > 8) this.emit('still', { id: payload.readUInt32BE(0), width: payload.readUInt16BE(4), height: payload.readUInt16BE(6), data: payload.subarray(8) });
       } else if (type === T.HELLO || type === T.EVENT) {
         let obj;
         try { obj = JSON.parse(payload.toString('utf8')); } catch { this.log?.warn('ipc: bad JSON from the app'); return; }

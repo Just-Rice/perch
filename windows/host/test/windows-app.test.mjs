@@ -46,7 +46,7 @@ test('the Windows HELLO: system, processor, administrator and features reach the
   r.c.handleHello(WINDOWS_HELLO);
   assert.deepEqual(r.c.state().app, {
     os: 'windows', osVersion: '10.0.22631', arch: 'arm64', elevated: false, elevatedTask: false,
-    features: { curtain: true, encoder: 'Media Foundation (NVIDIA)', elevatedTask: false }, elevationError: null, lockScreen: false, lockScreenError: null,
+    features: { curtain: true, encoder: 'Media Foundation (NVIDIA)', elevatedTask: false, still: false }, elevationError: null, lockScreen: false, lockScreenError: null,
   });
   assert.equal(r.c.state().version, '0.1.0');
   assert.deepEqual(r.c.state().permissions, { screen: true, accessibility: true });
@@ -83,7 +83,7 @@ test('strange HELLO values are cut down to size, never trusted as they are', asy
   assert.equal(app.os.length, 20);
   assert.equal(app.osVersion, null);
   assert.equal(app.arch, null);
-  assert.deepEqual(app.features, { curtain: true, encoder: 'x'.repeat(80), elevatedTask: false }, 'only real booleans count');
+  assert.deepEqual(app.features, { curtain: true, encoder: 'x'.repeat(80), elevatedTask: false, still: false }, 'only real booleans count');
   r.done();
 });
 

@@ -55,3 +55,50 @@ test('in the viewer: over a picture smaller than its place, under the bar, gone 
   assert.equal(await look(), null);
   assert.deepEqual(page.problems(), []);
 });
+
+test('a still picture that came in parts shows in place of the small one, but for the blocks that have changed, and right way up', { timeout: 60_000 }, async () => {
+  const page = await openPage(stack, `${stack.connectUrl()}&demo=1`);
+  const r = await page.eval(`(async () => {
+    const [{ Sharper }, { StillIn, stillsWork }] = await Promise.all([import('./js/viewer/sharper.js'), import('./js/viewer/still.js')]);
+    if (!await stillsWork()) return { none: true };
+    const W = 1280, H = 720, w = 640, h = 360, make = (w, h) => { const c = document.createElement('canvas'); c.width = w; c.height = h; return [c, c.getContext('2d', { willReadFrequently: true })]; };
+    // The running picture: grey. The still one: green above, blue below.
+    const [small, s] = make(w, h), [big, b] = make(W, H);
+    s.fillStyle = '#808080'; s.fillRect(0, 0, w, h);
+    b.fillStyle = '#00a000'; b.fillRect(0, 0, W, H / 2); b.fillStyle = '#0000c0'; b.fillRect(0, H / 2, W, H / 2);
+    const video = document.createElement('video'); video.muted = true;
+    video.srcObject = small.captureStream(30);
+    const paint = setInterval(() => s.fillRect(0, 0, w, h), 30);
+    document.body.append(video);
+    await video.play();
+    await new Promise(r => { let n = 0; const f = () => (++n > 3 ? r() : video.requestVideoFrameCallback(f)); video.requestVideoFrameCallback(f); });
+    const x = new Sharper({ video, picture: () => ({ width: W, height: H }), software: true });
+    x.update();
+    const data = await new Promise((ok, no) => {
+      const e = new VideoEncoder({ output: c => { const d = new Uint8Array(c.byteLength); c.copyTo(d); ok(d); }, error: no });
+      e.configure({ codec: 'avc1.42c01f', width: W, height: H, bitrate: 4e6, avc: { format: 'annexb' } });
+      const f = new VideoFrame(big, { timestamp: 0 }); e.encode(f, { keyFrame: true }); f.close(); e.flush().catch(no);
+    });
+    const text = btoa(String.fromCharCode(...data)), shown = [], cut = Math.ceil(text.length / 3);
+    const still = new StillIn({ show: s => { shown.push(!!s); x.setStill(s); }, changed: s => x.setStill(s) });
+    // (Block 0: the first 16 pixels each way of the running picture, 32 of this canvas; the last is only half as high as the others.)
+    const across = w / 16, last = across * Math.ceil(h / 16) - 1;
+    still.changed({ id: 1, on: [0, last], off: [] });
+    let done;
+    for (let i = 0; i * cut < text.length; i++) done = still.part({ id: 1, i, ...(i ? {} : { of: [w, h] }), last: (i + 1) * cut >= text.length, data: text.slice(i * cut, (i + 1) * cut) });
+    await done;
+    const look = () => { x._paint(); const [, c] = make(W, H); c.drawImage(x.canvas, 0, 0); return [[16, 16], [48, 16], [16, 48], [640, 700], [1264, 712], [1264, 690]].map(([X, Y]) => { const p = c.getImageData(X, Y, 1, 1).data; return p[1] > p[0] + 60 ? 'green' : p[2] > p[0] + 60 ? 'blue' : 'grey'; }); };
+    const first = look();
+    still.changed({ id: 1, on: [], off: [0] });
+    const again = look();
+    still.clear();
+    const after = look();
+    clearInterval(paint);
+    return { shown, first, again, after };
+  })()`);
+  if (r.none) return; // (a Chromium without H.264)
+  assert.deepEqual(r.first, ['grey', 'green', 'green', 'blue', 'grey', 'blue']);
+  assert.deepEqual(r.again, ['green', 'green', 'green', 'blue', 'grey', 'blue']);
+  assert.deepEqual(r.after, Array(6).fill('grey'));
+  assert.deepEqual(r.shown, [true, false]);
+});

@@ -4,6 +4,7 @@
 // A session starts unauthenticated and stays that way until every check for its route has passed over this exact
 // connection's binding value. Until then nothing is sent but sign-in messages: no picture, no sound, and input is
 // ignored. The controller ("hub") owns the app and decides which signed-in session is the active one.
+import { StillSender } from './still.mjs';
 import { renewProof, renewProofFits } from '../../site/js/shared/renew.js';
 import { randomBytes } from 'node:crypto';
 import { bindingHash, bindProof, quickChallenge, sdpFingerprint } from '../../site/js/shared/bind.js';
@@ -609,6 +610,21 @@ export class Session {
     this.hub.captureChanged(this);
   }
 
+  // How large a still picture of a screen that stands still may be (still.mjs), 0 for none.
+  stillEdge() {
+    return this.takesStills && !this.guest && !this.away && !this.resting && !this._holdsSize() ? this.wantedEdge() : 0;
+  }
+
+  // The app's still pictures, and its word on what has changed since.
+  takeStill(still) {
+    if (this.state === 'ready' && this.stillEdge() && !this.pathless) this._stills().give(still);
+  }
+  stillChanged(ev) { if (this.state === 'ready' && this.takesStills && !this.pathless) this._stills().changed(ev); }
+  _stills() {
+    return this.still ??= new StillSender({ send: m => this._send(m), waiting: () => this.peer.channels.control.bufferedAmount ?? 0,
+      kbps: () => this.media.bitrate.target, relay: this.transport === 'relay', log: this.log });
+  }
+
   // What to capture at right now: wantedEdge, less if the link can't carry it (unless the preset holds its size).
   captureEdge() {
     if (this._holdsSize()) return this.wantedEdge();
@@ -744,6 +760,7 @@ export class Session {
     this.pathless = true;
     this.log?.info('the relay connection ended: waiting for its viewer');
     this.media.stop();
+    this.still?.stop();
     this._rest();
   }
 
@@ -929,11 +946,19 @@ export class Session {
         }
         // The first one is what the PC waits for before starting the picture (controller.mjs, FIRST_VIEW_WAIT_MS).
         if (first || this.captureEdge() !== before || this.drawsPointer !== drew) this.hub.captureChanged(this);
+        this.hub.stillsChanged?.(this);
         return;
       }
+      case 'stills':
+        // It can show a still picture over a smaller running one, or no longer wants to.
+        this.takesStills = msg.on === true;
+        if (!this.takesStills) this.still?.stop(true);
+        this.hub.stillsChanged?.(this);
+        return;
       case 'display':
         if (!this.hub.hasDisplay(msg.id) || msg.id === this.display) return;
         this.display = msg.id;
+        this.still?.stop(true);
         this.window = null; // a window chosen on the other display doesn't carry over
         this.hub.captureChanged(this);
         return;
@@ -950,6 +975,7 @@ export class Session {
         const id = msg.id === null ? null : (Number.isInteger(msg.id) && msg.id > 0 && msg.id <= 0xffffffff ? msg.id : undefined);
         if (id === undefined || id === (this.window ?? null)) return;
         this.window = id;
+        this.still?.stop(true);
         this.hub.captureChanged(this);
         return;
       }
@@ -1009,6 +1035,8 @@ export class Session {
         if (on === this.away) return;
         this.away = on;
         this.silent = 0;
+        if (on) this.still?.stop();
+        this.hub.stillsChanged?.(this);
         this.log?.info(on ? 'viewer out of sight: picture paused, sound goes on' : 'viewer back: picture resumed');
         clearTimeout(this.restTimer);
         if (on) {
@@ -1071,6 +1099,7 @@ export class Session {
     const clean = validateInput(msg, channel);
     if (!clean) { this.stats.inputRejected++; return; }
     this.lastInputAt = this.now();
+    if (clean.t !== 'm') this.still?.hold();
     if (this.hub.input(this, clean)) this.stats.inputForwarded++;
   }
 
@@ -1168,6 +1197,7 @@ export class Session {
       if (!frame.keyframe) return;
       this.needKey = false;
     }
+    this.still?.noteVideo(frame.data.length);
     this.media.pushVideo(frame);
   }
   pushAudio(frame) { if (this.state === 'ready') this.media.pushAudio(frame); }
@@ -1197,6 +1227,7 @@ export class Session {
     }
     this.state = 'ended';
     this.endReason = reason;
+    this.still?.stop();
     this.ws?.early?.close();
     for (const id of this.timers) { clearTimeout(id); clearInterval(id); }
     this.timers.clear();

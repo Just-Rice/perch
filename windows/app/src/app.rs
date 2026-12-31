@@ -47,6 +47,7 @@ impl Sink for HostOut {
     fn video(&self, keyframe: bool, pts: u64, data: &[u8]) -> bool {
         self.link().is_some_and(|l| l.send(kind::VIDEO, &ipc::video_payload(keyframe, pts, data)))
     }
+    fn still(&self, id: u32, small: (usize, usize), data: &[u8]) { if let Some(l) = self.link() { l.send(kind::STILL, &ipc::still_payload(id, small, data)); } }
     fn can_send_video(&self) -> bool { self.link().is_some_and(|l| l.pending() < VIDEO_BACKLOG_LIMIT) }
     fn audio(&self, pts: u64, packet: &[u8]) { if let Some(l) = self.link() { l.send(kind::AUDIO, &ipc::audio_payload(pts, packet)); } }
     fn event(&self, e: Value) { HostOut::event(self, e) }
@@ -256,7 +257,7 @@ impl App {
             "loginItem": sys::login_item_state(),
             // Still black and silent from before this host started.
             "hidden": self.stay,
-            "features": {"curtain": sys::curtain_supported(), "encoder": crate::media::h264::NAME, "elevatedTask": sys::elevated_task_exists(), "lockScreen": sys::lock_screen_helper_installed()},
+            "features": {"curtain": sys::curtain_supported(), "encoder": crate::media::h264::NAME, "elevatedTask": sys::elevated_task_exists(), "lockScreen": sys::lock_screen_helper_installed(), "still": true},
         });
         if let Some(h) = &self.host { h.link.send(kind::HELLO, &ipc::json(&hello)); }
         self.locked = sys::is_locked();
@@ -430,6 +431,7 @@ impl App {
                 self.out.event(e);
             }
             "keyframe" => self.capture.keyframe(),
+            "stills" => self.capture.set_stills(jsonv::i(&cmd, "edge").unwrap_or(0)),
             "bitrate" => {
                 match jsonv::i(&cmd, "kbps") { Some(k) => self.capture.set_bitrate(k.max(0) as u32), None => self.warn_host("bitrate without kbps") }
                 // The detail cap can move with it (Sharp on a link too slow for it).

@@ -121,6 +121,7 @@ export class Controller {
     this.loginItemState = { on: false, status: 'unknown' };
     this.locked = false;
     this.capture = null;
+    this.stillEdge = 0; // what the app was told last (stillsChanged)
     this.captureOn = false;
     this.inputEcho = [];
     this.pairTimer = null;
@@ -274,6 +275,7 @@ export class Controller {
   handleHello(h) {
     const f = h.features && typeof h.features === 'object' ? h.features : {};
     const mac = typeof h.macos === 'string' && h.os === undefined;
+    this.stillEdge = 0;
     this.appInfo = {
       app: String(h.app ?? ''), version: typeof h.version === 'string' ? h.version : null,
       os: mac ? 'macos' : str(h.os, 20), osVersion: mac ? str(h.macos, 40) : str(h.osVersion, 40),
@@ -283,6 +285,7 @@ export class Controller {
         curtain: f.curtain !== false,
         encoder: str(f.encoder, 80),
         elevatedTask: f.elevatedTask === true,
+        still: f.still === true,
       },
     };
     if (h.permissions) this.permissions = { screen: !!h.permissions.screen, accessibility: !!h.permissions.accessibility };
@@ -373,6 +376,11 @@ export class Controller {
         // Everything on the screen began to move (or no longer does).
         if (ev.on === true) this.leader?.film?.();
         break;
+      case 'still-changed':
+      case 'still-stale':
+        // Where the screen is no longer as in the last still picture (or is again), or that it is another picture altogether.
+        this.active?.stillChanged(ev);
+        return; // (nothing the control page shows)
       case 'text-focus':
         // A click just put the PC's focus in a text box (or out of one): a phone can bring up its keyboard.
         this.active?.sendTextFocus(ev.editable === true, ev.secure === true);
@@ -481,6 +489,9 @@ export class Controller {
     for (const g of this.guests) g.pushAudio(frame);
   }
 
+  // A larger picture of a screen that stands still (still.mjs): for the owner's viewer, which said it takes them.
+  handleStill(still) { this.active?.takeStill(still); }
+
   _notify(title, body) { this.app.command('notify', { title, body }); }
 
   async _menu(action) {
@@ -587,6 +598,14 @@ export class Controller {
       // One picture goes to every viewer: High only when all of them agreed to it.
       profile: (this.lastProfile = this._captureProfile()),
     });
+    if (this.active) this.stillsChanged(this.active);
+  }
+
+  // What size of still pictures the viewer takes beside a smaller running one (still.mjs), when that changed.
+  stillsChanged(session) {
+    if (!this.captureOn || !this.appInfo?.features?.still || session !== this.active) return;
+    const edge = session.stillEdge();
+    if (edge !== this.stillEdge) this.app.command('stills', { edge: (this.stillEdge = edge) });
   }
 
   // Every viewer's page has been out of sight for a while (session.mjs REST_AFTER_MS).
@@ -795,6 +814,7 @@ export class Controller {
       if (!this.active && this.guests.size === 0) {
         this.captureOn = false;
         this.capture = null;
+        this.stillEdge = 0;
         this.app.command('capture', { on: false });
         this.app.command('session', { active: false });
       } else if (!this.active) {
@@ -829,6 +849,7 @@ export class Controller {
       this.active = null;
       this.captureOn = false;
       this.capture = null;
+      this.stillEdge = 0;
       this.app.command('capture', { on: false });
       this.app.command('session', { active: false });
       // Leave the PC locked behind the viewer, if the owner asked for that (not when Roost itself is quitting or
@@ -993,7 +1014,7 @@ export class Controller {
   relayIceServers() { return this.relay.iceServers(); }
 
   // Offered to viewers: one-tap sign-in needs the PC's fixed DTLS certificate.
-  get caps() { return [...(this.store.dtlsKeys ? ['quick'] : []), 'fps60', 'view', 'window', 'mic', 'textfocus', 'twice', 'clipboard', 'clipimg', 'levels', ...(this.curtainAvailable ? ['hide'] : []), 'ack', 'pinch', 'pointer']; }
+  get caps() { return [...(this.store.dtlsKeys ? ['quick'] : []), 'fps60', 'view', 'window', 'mic', 'textfocus', 'twice', 'clipboard', 'clipimg', 'levels', ...(this.curtainAvailable ? ['hide'] : []), 'ack', 'pinch', 'pointer', ...(this.appInfo?.features?.still ? ['stills'] : [])]; }
 
   // The two sound levels as viewers and the app see them; `speakers` is only offered where the app can tap the sound.
   levels() {

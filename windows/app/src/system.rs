@@ -126,11 +126,12 @@ pub struct SyntheticVideo {
     page: Option<synthetic::Page>,
     /// Where the page was last time.
     at: Option<usize>,
+    stood: bool,
 }
 
 impl SyntheticVideo {
     pub fn new(fps: u32) -> Self {
-        Self { fps: fps.max(1), start: Instant::now(), last_index: None, region: None, w: 0, h: 0, page: synthetic::Page::asked(), at: None }
+        Self { fps: fps.max(1), start: Instant::now(), last_index: None, region: None, w: 0, h: 0, page: synthetic::Page::asked(), at: None, stood: false }
     }
 }
 
@@ -152,7 +153,9 @@ impl VideoSource for SyntheticVideo {
                 self.last_index = Some(index);
                 let at = self.page.as_ref().map(|p| p.at(self.start.elapsed()));
                 // (A page that stands still is no new picture, as with a real screen.)
-                if at.is_some() && at == self.at { continue; }
+                if at.is_some() && at == self.at { self.stood = true; continue; }
+                // (For tests/e2e/look.bench.mjs: from here to the viewer's screen is how long a flick takes to show.)
+                if at.is_some() && self.at.is_some() && std::mem::take(&mut self.stood) { crate::info!("the page is flicked on"); }
                 self.at = at;
                 if out.width != self.w || out.height != self.h { *out = I420::new(self.w, self.h); }
                 if let (Some(p), Some(at)) = (&mut self.page, at) {

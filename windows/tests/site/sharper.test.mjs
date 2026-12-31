@@ -1,7 +1,7 @@
 // When a picture that comes smaller than its place is sharpened, and where (site/js/viewer/sharper.js).
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { sharpSize, Sharper, MOST_EDGE, WORTH, SLOW_MS } from '../../site/js/viewer/sharper.js';
+import { sharpSize, Sharper, MOST_EDGE, WORTH, SLOW_MS, HOLD_MS } from '../../site/js/viewer/sharper.js';
 
 const box = { width: 1920, height: 1080 };
 
@@ -42,7 +42,7 @@ function fake({ cost = 1, webgl = true, vw = 640, vh = 360 } = {}) {
   const was = globalThis.document;
   globalThis.document = { createElement: () => canvas };
   const s = new Sharper({ video, picture: () => ({ width: 1280, height: 720 }), wanted: () => s.want ?? true, log: m => log.push(m), now: () => t });
-  return { s, video, canvas, drawn, log, frame: () => { const f = next; next = null; f?.(); }, waiting: () => !!next, done: () => { globalThis.document = was; } };
+  return { s, video, canvas, drawn, log, frame: () => { const f = next; next = null; f?.(); }, waiting: () => !!next, at: ms => { t += ms; }, done: () => { globalThis.document = was; } };
 }
 
 test('paints each picture while it is small, and leaves the video alone once it is not', () => {
@@ -78,4 +78,28 @@ test('a browser with no GPU for it, or too slow, or that lost it, goes without, 
   } finally { slow.done(); }
   const lost = fake();
   try { lost.s.update(); lost.canvas.listeners.webglcontextlost(); lost.s.update(); assert.deepEqual([lost.s.failed, lost.canvas.removed], [true, true]); } finally { lost.done(); }
+});
+
+test('a still picture is drawn over the small one it was made beside, not while the wheel turns, nor over one of another size', () => {
+  const f = fake();
+  try {
+    const still = { of: [640, 360], frame: {}, changed: new Set([0, 41]) };
+    f.s.setStill(still);
+    assert.equal(f.drawn.length, 0, 'nothing is drawn yet');
+    f.s.update();
+    assert.equal(f.s.showsStill, true);
+    f.s.hold();
+    assert.equal(f.s.showsStill, false, 'at once');
+    f.at(HOLD_MS + 1);
+    f.frame();
+    assert.equal(f.s.showsStill, true, 'the screen stayed as it was');
+    f.video.videoWidth = 480; f.video.videoHeight = 270;
+    f.s.update();
+    f.frame();
+    assert.equal(f.s.showsStill, false);
+    f.video.videoWidth = 640; f.video.videoHeight = 360;
+    f.frame();
+    f.s.setStill(null);
+    assert.equal(f.s.showsStill, false);
+  } finally { f.s.remove(); f.done(); }
 });

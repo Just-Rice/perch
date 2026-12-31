@@ -2,8 +2,8 @@
 //! machine. Tests and CI use it (no desktop or sound card needed), and it works on any OS for development.
 //!
 //! With ROOST_SYNTHETIC_PAGE=<a PNG as wide as the pretend display, or wider> it is that page instead: a still screen, as
-//! somebody reading has. With ROOST_SYNTHETIC_READING=1 as well, eight seconds of it and three flicks that glide out, over
-//! and over.
+//! somebody reading has. With ROOST_SYNTHETIC_READING=<seconds> as well, that long of it and then three flicks that glide out in
+//! three seconds, over and over.
 use super::yuv::{Bgra, Converter, I420};
 use std::path::Path;
 use std::time::Duration;
@@ -51,19 +51,19 @@ pub fn draw(out: &mut I420, index: u64, region: Option<(f64, f64, f64, f64)>) {
 }
 
 /// A page to show instead of the pattern.
-pub struct Page { bgra: Vec<u8>, w: usize, h: usize, reading: bool, view: Vec<u8>, conv: Converter }
+pub struct Page { bgra: Vec<u8>, w: usize, h: usize, reading: f64, view: Vec<u8>, conv: Converter }
 
 impl Page {
     /// What the environment asks for, if it does.
     pub fn asked() -> Option<Self> {
         let path = std::env::var_os("ROOST_SYNTHETIC_PAGE")?;
-        match Self::open(Path::new(&path), std::env::var("ROOST_SYNTHETIC_READING").as_deref() == Ok("1")) {
+        match Self::open(Path::new(&path), std::env::var("ROOST_SYNTHETIC_READING").ok().and_then(|s| s.parse().ok()).unwrap_or(0.0)) {
             Ok(p) => Some(p),
             Err(e) => { crate::warn!("ROOST_SYNTHETIC_PAGE: {e}"); None }
         }
     }
 
-    pub fn open(path: &Path, reading: bool) -> Result<Self, String> {
+    pub fn open(path: &Path, reading: f64) -> Result<Self, String> {
         let mut d = png::Decoder::new(std::fs::File::open(path).map_err(|e| e.to_string())?);
         d.set_transformations(png::Transformations::normalize_to_color8());
         let mut r = d.read_info().map_err(|e| e.to_string())?;
@@ -77,8 +77,9 @@ impl Page {
 
     /// How far down the page has gone after `t`, in rows.
     pub fn at(&self, t: Duration) -> usize {
-        if !self.reading { return 0; }
-        let (round, s) = ((t.as_secs() / 11) as f64, t.as_secs_f64() % 11.0 - 8.0);
+        if self.reading <= 0.0 { return 0; }
+        let (t, whole) = (t.as_secs_f64(), self.reading + 3.0);
+        let (round, s) = ((t / whole).floor(), t % whole - self.reading);
         // (900 rows a flick, half of them in its first 0.2 s.)
         (0..3).map(|k| 900.0 * (round + 1.0 - (-(s - k as f64).max(0.0) * 3.5).exp())).sum::<f64>().round() as usize
     }
@@ -145,7 +146,7 @@ mod tests {
         // Each row as light as it is far down.
         let rows: Vec<u8> = (0..h).flat_map(|y| std::iter::repeat_n((y * 255 / h) as u8, w * 3)).collect();
         e.write_header().unwrap().write_image_data(&rows).unwrap();
-        let mut p = Page::open(&path, true).unwrap();
+        let mut p = Page::open(&path, 8.0).unwrap();
         std::fs::remove_file(&path).unwrap();
         let at = |s: f64| p.at(Duration::from_secs_f64(s));
         assert_eq!((at(0.0), at(7.9)), (0, 0));
@@ -158,7 +159,7 @@ mod tests {
         p.draw(&mut out, 750, None);
         assert!(out.y[0] > top + 90, "{top} {}", out.y[0]);
         assert!(out.y[640 * 359] < out.y[0], "it begins again after its end");
-        assert_eq!(Page::open(Path::new("/no/such.png"), false).err().is_some(), true);
+        assert_eq!(Page::open(Path::new("/no/such.png"), 0.0).err().is_some(), true);
     }
 
     #[test]

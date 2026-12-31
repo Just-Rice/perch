@@ -14,6 +14,7 @@ pub mod kind {
     pub const VIDEO: u8 = 0x02; // app → host, u8 flags · u64 BE pts µs · Annex-B access unit
     pub const AUDIO: u8 = 0x03; // app → host, u64 BE pts µs · one Opus packet
     pub const EVENT: u8 = 0x04; // app → host, JSON
+    pub const STILL: u8 = 0x05; // app → host, u32 BE number · u16 BE width · u16 BE height of the running picture · Annex-B whole picture (still.rs)
     pub const COMMAND: u8 = 0x10; // host → app, JSON
     pub const INPUT: u8 = 0x11; // host → app, JSON input message
     pub const MIC: u8 = 0x12; // host → app, u16 BE sequence · one Opus packet
@@ -31,6 +32,14 @@ pub fn video_payload(keyframe: bool, pts_us: u64, annex_b: &[u8]) -> Vec<u8> {
     let mut out = Vec::with_capacity(9 + annex_b.len());
     out.push(keyframe as u8);
     out.extend_from_slice(&pts_us.to_be_bytes());
+    out.extend_from_slice(annex_b);
+    out
+}
+
+pub fn still_payload(id: u32, small: (usize, usize), annex_b: &[u8]) -> Vec<u8> {
+    let mut out = Vec::with_capacity(8 + annex_b.len());
+    out.extend_from_slice(&id.to_be_bytes());
+    for n in [small.0, small.1] { out.extend_from_slice(&(n as u16).to_be_bytes()); }
     out.extend_from_slice(annex_b);
     out
 }
@@ -138,6 +147,7 @@ mod tests {
     fn payloads_have_the_documented_layout() {
         let v = video_payload(true, 0x0102, &[9, 9]);
         assert_eq!(v, vec![1, 0, 0, 0, 0, 0, 0, 1, 2, 9, 9]);
+        assert_eq!(still_payload(0x0103, (960, 540), &[9]), vec![0, 0, 1, 3, 3, 192, 2, 28, 9]);
         let a = audio_payload(5, &[7]);
         assert_eq!(a, vec![0, 0, 0, 0, 0, 0, 0, 5, 7]);
         assert_eq!(&frame(kind::EVENT, b"{}")[..5], &[0, 0, 0, 3, kind::EVENT]);

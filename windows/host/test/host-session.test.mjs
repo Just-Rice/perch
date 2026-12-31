@@ -1043,6 +1043,47 @@ test('one-tap sign-in: the passkey signs the viewer\'s own certificate up front;
   }
 });
 
+test('still pictures: only from an app that makes them, for a viewer that shows them; what changed since goes on to it', async (t) => {
+  const old = await pairedHost(t);
+  assert.ok(!(await passkey(t, old)).v.firstReply.caps.includes('stills'), 'not offered by an app that knows none');
+  const ctx = await pairedHost(t);
+  const { app } = ctx;
+  app.hello({ features: { curtain: true, encoder: 'OpenH264', elevatedTask: false, still: true } });
+  await app.waitFor(async () => (await app.call('state')).app.features.still === true, { what: 'the app that makes them' });
+  let since = app.commands.length;
+  const { v, end } = await passkey(t, ctx);
+  assert.equal(end.t, 'ready');
+  assert.ok(v.firstReply.caps.includes('stills'));
+  v.send({ t: 'view', edge: 1280 });
+  await app.waitForCommand(c => c.c === 'capture' && c.on && c.maxEdge <= 1280, { since });
+  assert.equal(app.commands.slice(since).filter(c => c.c === 'stills').length, 0, 'not before the viewer asks');
+  v.send({ t: 'stills', on: true });
+  assert.equal((await app.waitForCommand(c => c.c === 'stills', { since })).edge, 1280);
+  const data = Buffer.from('a whole picture, larger than the running one');
+  app.still(4, 640, 360, data);
+  const part = await v.next(['still-part']);
+  assert.deepEqual(part, { t: 'still-part', id: 4, i: 0, of: [640, 360], last: true, data: data.toString('base64') });
+  app.event({ e: 'still-changed', id: 4, on: [1, 2], off: [], share: 0.01 });
+  assert.deepEqual(await v.next(['still-changed']), { t: 'still-changed', id: 4, on: [1, 2], off: [] });
+  app.event({ e: 'still-stale', share: 0.5 });
+  assert.deepEqual(await v.next(['still-off']), { t: 'still-off' });
+  // Out of sight: none are made; back: again.
+  since = app.commands.length;
+  v.send({ t: 'away', on: true });
+  assert.equal((await app.waitForCommand(c => c.c === 'stills', { since })).edge, 0);
+  since = app.commands.length;
+  v.send({ t: 'away', on: false });
+  assert.equal((await app.waitForCommand(c => c.c === 'stills', { since })).edge, 1280);
+  // Switched off by the viewer: one still under way goes nowhere.
+  since = app.commands.length;
+  v.send({ t: 'stills', on: false });
+  assert.equal((await app.waitForCommand(c => c.c === 'stills', { since })).edge, 0);
+  app.still(5, 640, 360, data);
+  v.send({ t: 'windows' });
+  await v.next(['windows']);
+  assert.equal(v.all.filter(m => m.t === 'still-part').length, 1);
+});
+
 test('everything on the screen begins to move: a smaller picture at once if the link needs it, but not in Sharp', async (t) => {
   // (Not in a whole session: how fast its first pictures got through says how large the picture is by then.)
   const film = (kbps, quality = 'balanced', guest = false) => {

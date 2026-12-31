@@ -128,6 +128,7 @@ Windows Server 2022 (the Windows 10 generation) showed no password box at all th
 | Perch (macOS) | Roost (Windows) |
 |---|---|
 | ScreenCaptureKit | DXGI Desktop Duplication (Windows 8+), GDI fallback |
+| ScreenCaptureKit makes the picture smaller | Roost's own scaler (`media/yuv.rs`), which reads what scrolled up to half a row off its place, so that it lands on whole rows of the smaller picture and costs next to nothing (`media/rows.rs`) |
 | VideoToolbox H.264 | Media Foundation hardware encoder when present, else OpenH264 (always works, also on N editions) |
 | ScreenCaptureKit sound, Core Audio tap | WASAPI loopback of the default output; speakers turned down with the endpoint volume while connected |
 | AudioToolbox Opus | libopus |

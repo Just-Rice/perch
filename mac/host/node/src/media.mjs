@@ -516,6 +516,21 @@ export class BitrateController {
     return true;
   }
 
+  // A big picture and a look at the link after it both say this is what it carries (WsMediaSender._look). Slower than what is being
+  // sent: as noteMeasured. Not slower: where to stop, before the climb finds out. Returns whether the target fell.
+  noteLimit(kbps) {
+    if (this.noteMeasured(kbps)) return true;
+    const t = this.now(), to = this._clamp(kbps * MEASURED_SHARE);
+    if (this.spent || kbps >= this.preset.kbps) return false;
+    this.why = `a whole picture got through at ${Math.round(kbps)}`;
+    this.ceiling = Math.max(1, kbps);
+    this.ceilingAt = this.hintAt = t;
+    this.ceilingFor = CEILING_MEMORY_MS;
+    this.ceilingHinted = this.ceilingWifi = this.ceilingGuessed = false;
+    if (to > this.target) { this._set(to); this.lastIncrease = t; }
+    return false;
+  }
+
   // Over the relay: nothing has gone out for a while, for what is still on its way, and that comes in steadily at `kbps`, less than half
   // of the target (WsMediaSender._judgeDrain): what the link carries now. Taken at once and as a guess, so tried again soon.
   noteDrain(kbps) {

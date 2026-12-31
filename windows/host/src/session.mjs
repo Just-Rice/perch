@@ -93,6 +93,7 @@ export class Session {
     this.pinged = false;        // this viewer pings (older ones may not)
     this.heard = false;         // anything from it since the last check (_checkSilent)
     this.heardAt = 0;           // when it last said something
+    this.behind = null;         // what waits to be sent behind the few kB that time the link (_signedIn)
     this.renewKey = null;       // for a new path, once signed in (shared/renew.js)
     this.renewN = 0;            // the last attempt at one
     this.renews = false;        // its page can use one
@@ -184,9 +185,16 @@ export class Session {
   }
 
   _send(obj) {
+    if (this.behind && obj.t !== 'echo' && obj.t !== 'nothing') { this.behind.push(obj); return true; }
     const ch = this.peer.channels.control;
     if (ch.readyState !== 'open') return false;
     try { ch.send(JSON.stringify(obj)); return true; } catch { return false; }
+  }
+
+  _sendBehind() {
+    const all = this.behind;
+    this.behind = null;
+    for (const obj of all ?? []) this._send(obj);
   }
 
   // --- WebRTC setup (driven by src/signaling.mjs) ---
@@ -547,6 +555,9 @@ export class Session {
     };
     this.media = this._makeMedia();
     this.renewKey = toB64url(randomBytes(32));
+    // (Behind the few kB that time the link, a few ms: WsMediaSender.open.)
+    const wait = this.media.open?.() ?? 0;
+    if (wait) { this.behind = []; this._timer(() => this._sendBehind(), wait); }
     this._send({ t: 'ready', name: this.store.macName, hv: this.hub.hv, ...info, renew: this.renewKey });
     this.media.start();
     if (this.earlyView && !this.guest) this._handleReady({ t: 'view', ...this.earlyView });
@@ -931,7 +942,7 @@ export class Session {
         // there. Judged before it, against the whole display (2560 pixels across, which needs 6 Mbit/s at 60), a
         // 1280-pixel picture on a fast link started at 30 and waited out four readings, eight seconds, for 60.
         if (first && this.media) {
-          if (Number.isFinite(msg.kbps)) this.media.bitrate.startFrom(Math.max(FLOOR_KBPS, Math.round(msg.kbps)));
+          if (Number.isFinite(msg.kbps) && !this.media.openedSlow) this.media.bitrate.startFrom(Math.max(FLOOR_KBPS, Math.round(msg.kbps)));
           this._presetRates();
           // (The size that goes with it from the first picture on. Two readings later, four seconds, every session on a link known
           // to carry 1 Mbit/s or less stood still for 0.2 s while the smaller picture took the first one's place.)
@@ -1212,6 +1223,7 @@ export class Session {
 
   end(reason, { sendBye = true } = {}) {
     if (this.state === 'ended') return;
+    this._sendBehind();
     const wasReady = this.state === 'ready';
     clearTimeout(this.restTimer);
     // Answered, but the connection never came up: said in host.log, as two reconnects in a row that went nowhere (the

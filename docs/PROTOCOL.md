@@ -368,6 +368,11 @@ viewer remembers; the viewer sends it straight back (a viewer that doesn't know 
 fast the picture got through. With nothing remembered, one goes at the start (`n` 0) and one behind each of the first
 pictures (`n` below 0): when they come back later and later, the time between them says how fast the link is.
 
+Over the relay, everything goes through one ordered connection, so a slow link shows only as a queue. Before `ready` the Mac sends an
+`echo`, 12 kB of `{t:"nothing", …}` right behind it and another `echo` (`n` from 6000000): the time between their answers says how fast the
+link is, and the first picture comes in a size it carries. The same with 32 kB, once in a while behind a big picture (`n` from 5000000),
+while the link is not yet known to carry the bitrate.
+
 **Still pictures** (`stills` in `caps`; Roost only so far, never for guests). On a slow link the running picture is small, so that
 scrolling stays smooth, and small type is hard to read in it. While the screen stands still the link has next to nothing to do: then
 the PC sends one H.264 picture as large as `view` allows, beside the running one, which stays as it is. `{t:"stills", on}` from the

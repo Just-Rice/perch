@@ -1,6 +1,12 @@
 //! --synthetic: a moving test pattern and a test tone instead of the real screen and sound, the same on every
 //! machine. Tests and CI use it (no desktop or sound card needed), and it works on any OS for development.
-use super::yuv::I420;
+//!
+//! With ROOST_SYNTHETIC_PAGE=<a PNG as wide as the pretend display, or wider> it is that page instead: a still screen, as
+//! somebody reading has. With ROOST_SYNTHETIC_READING=1 as well, eight seconds of it and three flicks that glide out, over
+//! and over.
+use super::yuv::{Bgra, Converter, I420};
+use std::path::Path;
+use std::time::Duration;
 
 /// The pretend display: 1920×1080 pixels, id 1.
 pub const DISPLAY_ID: u32 = 1;
@@ -44,6 +50,50 @@ pub fn draw(out: &mut I420, index: u64, region: Option<(f64, f64, f64, f64)>) {
     }
 }
 
+/// A page to show instead of the pattern.
+pub struct Page { bgra: Vec<u8>, w: usize, h: usize, reading: bool, view: Vec<u8>, conv: Converter }
+
+impl Page {
+    /// What the environment asks for, if it does.
+    pub fn asked() -> Option<Self> {
+        let path = std::env::var_os("ROOST_SYNTHETIC_PAGE")?;
+        match Self::open(Path::new(&path), std::env::var("ROOST_SYNTHETIC_READING").as_deref() == Ok("1")) {
+            Ok(p) => Some(p),
+            Err(e) => { crate::warn!("ROOST_SYNTHETIC_PAGE: {e}"); None }
+        }
+    }
+
+    pub fn open(path: &Path, reading: bool) -> Result<Self, String> {
+        let mut d = png::Decoder::new(std::fs::File::open(path).map_err(|e| e.to_string())?);
+        d.set_transformations(png::Transformations::normalize_to_color8());
+        let mut r = d.read_info().map_err(|e| e.to_string())?;
+        let mut data = vec![0; r.output_buffer_size()];
+        let i = r.next_frame(&mut data).map_err(|e| e.to_string())?;
+        let (w, h, n) = (i.width as usize, i.height as usize, i.color_type.samples());
+        if w < DISPLAY_W as usize || h == 0 { return Err(format!("{w} wide: {DISPLAY_W} is the least")); }
+        let bgra = data[..i.buffer_size()].chunks_exact(n).flat_map(|p| if n < 3 { [p[0], p[0], p[0], 255] } else { [p[2], p[1], p[0], 255] }).collect();
+        Ok(Self { bgra, w, h, reading, view: Vec::new(), conv: Converter::default() })
+    }
+
+    /// How far down the page has gone after `t`, in rows.
+    pub fn at(&self, t: Duration) -> usize {
+        if !self.reading { return 0; }
+        let (round, s) = ((t.as_secs() / 11) as f64, t.as_secs_f64() % 11.0 - 8.0);
+        // (900 rows a flick, half of them in its first 0.2 s.)
+        (0..3).map(|k| 900.0 * (round + 1.0 - (-(s - k as f64).max(0.0) * 3.5).exp())).sum::<f64>().round() as usize
+    }
+
+    /// The page from row `at` on (it begins again after its end), at `out`'s size.
+    pub fn draw(&mut self, out: &mut I420, at: usize, region: Option<(f64, f64, f64, f64)>) {
+        let (x, y, w, h) = region.unwrap_or((0.0, 0.0, DISPLAY_W as f64, DISPLAY_H as f64));
+        let (x, y, w, h) = (x as usize, y as usize, w as usize, h as usize);
+        self.view.clear();
+        for r in 0..h { self.view.extend_from_slice(&self.bgra[((at + y + r) % self.h * self.w + x) * 4..][..w * 4]); }
+        let (ow, oh) = (out.width, out.height);
+        self.conv.convert(&Bgra { width: w, height: h, stride: w * 4, data: &self.view }, ow, oh, out);
+    }
+}
+
 fn fill(out: &mut I420, x: f64, y: f64, w: f64, h: f64, luma: u8) {
     let (x0, y0) = (x.max(0.0) as usize, y.max(0.0) as usize);
     let (x1, y1) = (((x + w).max(0.0) as usize).min(out.width), ((y + h).max(0.0) as usize).min(out.height));
@@ -84,6 +134,31 @@ mod tests {
         // Bit 0 box at (40,40) in a 1920-wide display, i.e. (13,13) at 640 wide: on for frame 1, off for frame 2.
         assert_eq!(a.y[13 * 640 + 14], 235);
         assert_eq!(b.y[13 * 640 + 14], 16);
+    }
+
+    #[test]
+    fn a_page_is_read_and_flicked_on() {
+        let path = std::env::temp_dir().join(format!("roost-page-{}.png", std::process::id()));
+        let (w, h) = (DISPLAY_W as usize, 1500usize);
+        let mut e = png::Encoder::new(std::fs::File::create(&path).unwrap(), w as u32, h as u32);
+        e.set_color(png::ColorType::Rgb);
+        // Each row as light as it is far down.
+        let rows: Vec<u8> = (0..h).flat_map(|y| std::iter::repeat_n((y * 255 / h) as u8, w * 3)).collect();
+        e.write_header().unwrap().write_image_data(&rows).unwrap();
+        let mut p = Page::open(&path, true).unwrap();
+        std::fs::remove_file(&path).unwrap();
+        let at = |s: f64| p.at(Duration::from_secs_f64(s));
+        assert_eq!((at(0.0), at(7.9)), (0, 0));
+        assert!(at(8.1) > 200 && at(8.2) > at(8.1) && at(10.9) > 2500);
+        // The next round goes on from where this one ended, but for what the last flick had left.
+        assert_eq!((at(11.0), at(18.9)), (2700, 2700));
+        let mut out = I420::new(640, 360);
+        p.draw(&mut out, 0, None);
+        let top = out.y[0];
+        p.draw(&mut out, 750, None);
+        assert!(out.y[0] > top + 90, "{top} {}", out.y[0]);
+        assert!(out.y[640 * 359] < out.y[0], "it begins again after its end");
+        assert_eq!(Page::open(Path::new("/no/such.png"), false).err().is_some(), true);
     }
 
     #[test]

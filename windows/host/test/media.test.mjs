@@ -1567,6 +1567,66 @@ test('a link that crawls is followed down in one step, one that pauses by halves
   assert.deepEqual(run(20, 1), [null, 1500, 750], '400 kbit/s: no crawl');
 });
 
+// The link timed before the first picture (MediaSender.open): what goes out, and what the answers come to.
+test('direct: the link is timed with padding before the first picture, which waits for the answer and goes in the size that fits', async () => {
+  const run = async (kbps, { apart = true } = {}) => {
+    let t = 1000;
+    const video = fakeSender(1), echoes = [], sizes = [], m = new MediaSender({ video, quality: 'balanced', now: () => t, echo: n => echoes.push(n), onSlow: (k, sure) => { sizes.push([k, sure]); return true; } });
+    const wait = m.open();
+    assert.ok(wait > 0 && wait < 10, `${wait}`);
+    m.start();
+    assert.deepEqual(echoes, [6_000_000, 0], 'an echo first, by itself');
+    assert.equal(video.sent.length, 0);
+    await new Promise(r => setTimeout(r, wait + 20));
+    const seqs = video.sent.map(p => p.header.sequenceNumber), bytes = video.sent.length * 285;
+    assert.ok(video.sent.every(p => p.header.padding && p.payload.length === 255 && p.payload.at(-1) === 255 && !p.header.marker), 'nothing but padding');
+    assert.ok(bytes >= 12_000 && bytes < 12_300, `${bytes}`);
+    assert.ok(seqs.every((s, i) => !i || s === ((seqs[i - 1] + 1) & 0xffff)), 'in order');
+    assert.equal(echoes.at(-1), 6_000_001);
+    const padded = video.sent.length;
+    m.pushVideo({ keyframe: true, ptsUs: 0, data: Buffer.from([0, 0, 0, 1, 0x65, ...new Array(400).fill(7)]) });
+    assert.equal(video.sent.length, padded, 'the picture waits');
+    t += 40; m.noteEcho(6_000_000);
+    t += apart ? bytes * 8 / kbps : 0; m.noteEcho(6_000_001);
+    m.pacer._run?.();
+    await new Promise(r => setTimeout(r, 20));
+    const out = { target: m.bitrate.target, sizes, pictures: video.sent.slice(padded).filter(p => !p.header.padding), next: ((seqs.at(-1) + 1) & 0xffff), slow: m.openedSlow, waiting: m.waitingForKeyframe, known: m.opened };
+    m.stop();
+    return out;
+  };
+  const slow = await run(1000);
+  assert.ok(slow.target > 800 && slow.target < 900, `${slow.target}`);
+  assert.deepEqual(slow.sizes, [[slow.target, true]], 'another size, at once');
+  assert.deepEqual([slow.pictures.length, slow.waiting, slow.slow], [0, true, true], 'the one made too large is of no use');
+  const fast = await run(50_000);
+  assert.deepEqual([fast.sizes, fast.slow, fast.waiting], [[], false, false]);
+  assert.equal(fast.target, 6000);
+  assert.deepEqual([fast.known, slow.known, (await run(8000)).known], [true, false, false], 'a whole picture needn\'t stop to ask again only where it is as fast as that leaves');
+  assert.ok(fast.pictures.length >= 1, 'it goes as it is');
+  assert.equal(fast.pictures[0].header.sequenceNumber, fast.next, 'right behind the padding');
+  assert.equal((await run(0, { apart: false })).target, 6000, 'both at once: nothing to go by');
+});
+
+test('direct: with no answer the first picture goes after 0.4 s, and as on a slow link only if the first echo is back', async () => {
+  for (const back of [false, true]) {
+    let t = 1000;
+    const video = fakeSender(1), sizes = [], m = new MediaSender({ video, quality: 'balanced', now: () => t, echo: () => {}, onSlow: k => { sizes.push(k); return true; } });
+    m.open(); m.start();
+    await new Promise(r => setTimeout(r, 25));
+    if (back) { t += 30; m.noteEcho(6_000_000); }
+    m.pushVideo({ keyframe: true, ptsUs: 0, data: Buffer.from([0, 0, 0, 1, 0x65, ...new Array(400).fill(7)]) });
+    assert.ok(m.ahead);
+    t = 1401; m.pushVideo({ keyframe: false, ptsUs: 16_000, data: Buffer.from([0, 0, 0, 1, 0x41, 1, 2, 3]) });
+    assert.equal(m.ahead, null);
+    assert.equal(sizes.length, back ? 1 : 0);
+    assert.ok(back ? m.bitrate.target < 300 : m.bitrate.target === 6000, `${m.bitrate.target}`);
+    m.stop();
+  }
+  const guest = new MediaSender({ video: fakeSender(1), quality: 'balanced' });
+  assert.equal(guest.open(), 0, 'nobody to answer');
+  guest.stop();
+});
+
 test('a link fallen under 300 kbit/s gets its size at once, once each time, and not another whole picture of the old one', () => {
   let t = 1000;
   const sizes = [], asked = [];

@@ -372,6 +372,8 @@ Over the relay, everything goes through one ordered connection, so a slow link s
 `echo`, 12 kB of `{t:"nothing", …}` right behind it and another `echo` (`n` from 6000000): the time between their answers says how fast the
 link is, and the first picture comes in a size it carries. The same with 32 kB, once in a while behind a big picture (`n` from 5000000),
 while the link is not yet known to carry the bitrate.
+Over WebRTC the same goes before `ready`, but with 12 kB of RTP padding on the video's stream in place of `nothing` (no picture in it, so a
+browser drops it): on the data channel it would wait for that one's own slow start.
 
 **Still pictures** (`stills` in `caps`; Roost only so far, never for guests). On a slow link the running picture is small, so that
 scrolling stays smooth, and small type is hard to read in it. While the screen stands still the link has next to nothing to do: then

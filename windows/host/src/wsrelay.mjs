@@ -677,7 +677,7 @@ export class WsMediaSender {
     if (!kbps && o.sent && o.first) kbps = Math.round(OPEN_BYTES * 8 / Math.max(1, this.now() - o.first));
     const b = this.bitrate, was = b.target;
     if (kbps && kbps < was * 0.95) {
-      b.startFrom(Math.max(RTP_FLOOR_KBPS, kbps));
+      b.startFrom(Math.max(RTP_FLOOR_KBPS, kbps), 'timed before the first picture');
       if (b.target < was) {
         this.openedSlow = true;
         // (Another size: what was made in the old one is of no use, and a whole picture in the new one comes by itself.)

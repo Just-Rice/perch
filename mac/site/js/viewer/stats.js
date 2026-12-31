@@ -100,11 +100,11 @@ export function linkQuality({ rttMs = null, lossPct = null, macSaysSlow = false 
 export const QUALITY_WORDS = { good: 'Good connection', fair: 'Slow connection', poor: 'Poor connection' };
 
 // Lines for the stats panel, in plain words.
-export function statsLines(sum, { pingMs = null, decoder = null, route = null } = {}) {
+export function statsLines(sum, { pingMs = null, decoder = null, route = null, sharpened = false } = {}) {
   const lines = [];
   const fmt = (v, unit) => (v == null ? '–' : `${v}${unit}`);
   lines.push(['Route', ROUTE_WORDS[route] ?? '–']);
-  lines.push(['Picture', sum.width && sum.height ? `${sum.width} × ${sum.height}` : '–']);
+  lines.push(['Picture', sum.width && sum.height ? `${sum.width} × ${sum.height}${sharpened ? ', sharpened here' : ''}` : '–']);
   lines.push(['Frames a second', fmt(sum.fps == null ? null : Math.round(sum.fps), '')]);
   lines.push(['Video data', sum.kbps == null ? '–' : sum.kbps >= 1000 ? `${(sum.kbps / 1000).toFixed(1)} Mbit/s` : `${sum.kbps} kbit/s`]);
   lines.push(['Lost packets', fmt(sum.lossPct, '%')]);

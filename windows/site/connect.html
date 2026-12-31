@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta name="perch-build" content="9e7bc5ba35362624">
+<meta name="perch-build" content="b0c57677ec37bc94">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
 <!-- connect-src: the public message services (shared/proto.js BROKERS), Worker relays (wss://*.workers.dev, see
      shared/wsrelay.js) and, for tests run on this computer, loopback
@@ -332,6 +332,7 @@
           <label><input type="radio" name="shape" value="stretch"><span>Stretch</span></label>
         </fieldset>
         <p class="fine" id="shapeHelp" hidden></p>
+        <label class="switch"><input type="checkbox" role="switch" id="optSharpen"><span>Sharpen the picture when it comes small (slow connections)</span></label>
         <label class="row" id="windowWrap" hidden><span>Show</span>
           <select id="optWindow"><option value="">The whole screen</option></select></label>
         <button type="button" id="optFit" class="btn small" data-icon="fullscreen" hidden>Fit this window to my screen</button>

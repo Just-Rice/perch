@@ -28,6 +28,7 @@ export function defaultPrefs({ apple = false } = {}) {
     updateNoted: '', // the newer Roost for the PC last offered over the picture ("1.2.3", "1.2.3 restart"): once each
     kbdNoted: false, // the phone's keyboard button has been pointed out, or used: not pointed out again
     autoReconnect: true, // a session whose connection dropped connects again by itself
+    sharpen: true,       // a picture that comes smaller than its place is drawn larger with its edges kept (viewer/sharper.js)
     // The Dock: where it sits (one of dock.js ANCHORS), what it does when not in use ('stay', 'orb' or 'hide'), whether
     // the picture keeps clear of it, and whether it was shrunk to the orb by hand. null: the device decides (a mouse:
     // at the top, staying, picture clear of it; a touch screen: at the bottom, shrinking to the orb).
@@ -76,7 +77,7 @@ export class Prefs {
         if (typeof saved.kbdNoted === 'boolean') this.values.kbdNoted = saved.kbdNoted;
         if (Number.isFinite(saved.volume)) this.values.volume = Math.min(1, Math.max(0, saved.volume));
         for (const k of ['swapCtrlCmd', 'muted', 'stats', 'captureOnClick', 'hideCursor', 'touchpad', 'touchNoted', 'clipSync', 'dockRoom',
-          'dockOrb', 'dockNoted', 'autoReconnect']) if (typeof saved[k] === 'boolean') this.values[k] = saved[k];
+          'dockOrb', 'dockNoted', 'autoReconnect', 'sharpen']) if (typeof saved[k] === 'boolean') this.values[k] = saved[k];
         if (isAnchor(saved.dockAt)) this.values.dockAt = saved.dockAt;
         if (IDLE.includes(saved.dockIdle)) this.values.dockIdle = saved.dockIdle;
         if (Array.isArray(saved.keysBar)) this.values.keysBar = saved.keysBar.slice(0, 80);

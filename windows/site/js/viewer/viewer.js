@@ -19,6 +19,7 @@ import { OwnPointer } from './ownpointer.js';
 import { Away, PROBE_MS, PROBE_RENEW_MS, PROBE_MOST_MS } from './away.js';
 import { touchpadOn } from './touchpad.js';
 import { StallWatch, videoCounts, STALL_CHECK_MS } from './stall.js';
+import { Sharper } from './sharper.js';
 import { arrangement, neighbour, entryPoint, EdgeFlip, EDGE_DWELL_MS } from './displays.js';
 import { errorMessage } from '../ui/messages.js';
 import { fillIcons, setIcon } from '../ui/icons.js';
@@ -138,6 +139,12 @@ export class Viewer {
       parent: this.zoomEl, ping: () => this.pingMs ?? 0, onPlace: p => { this.pointer.last = { ...p }; },
       picture: () => { const [vw, vh] = this.pointer.pictureSize(); return { width: this.surface.clientWidth, height: this.surface.clientHeight, vw, vh, shape: this._shape(), pan: this.pan }; },
     });
+    // A picture smaller than its place here (a slow link) is drawn larger by the page itself, with its type kept sharp.
+    this.sharper = new Sharper({
+      video: this.video, wanted: () => this.prefs.get('sharpen'), log: this.log,
+      picture: () => ({ width: this.surface.clientWidth, height: this.surface.clientHeight, shape: this._shape(), pan: this.pan,
+        zoom: this.view.scale, ratio: window.devicePixelRatio || 1 }),
+    });
     this.keys = new KeyboardInput({
       surface: this.surface, softkbd: this.$('softkbd'), keysBar: this.$('keysBar'), session,
       swapCtrlCmd: () => !!this.prefs.get('swapCtrlCmd'), enabled, onActivity: activity,
@@ -192,8 +199,8 @@ export class Viewer {
       this._on(vv, 'scroll', fit);
       fit();
     }
-    this._on(window, 'resize', () => { this.setView(this.view); this._reportView(); this._placePops(); this.ownPointer.place(); });
-    this._on(this.video, 'resize', () => { this._reportView(); this._shapeUi(); this.ownPointer.place(); }); // the picture's own size or shape changed
+    this._on(window, 'resize', () => { this.setView(this.view); this._reportView(); this._placePops(); this.ownPointer.place(); this.sharper.soon(); });
+    this._on(this.video, 'resize', () => { this._reportView(); this._shapeUi(); this.ownPointer.place(); this.sharper.update(); }); // the picture's own size or shape changed
     this._reportView();
     // Only now the picture that is already here. Attaching it sets up the browser's video player, and everything queued
     // behind that waited about 110 ms, the first 'view' included, which the PC waits for before it starts the
@@ -280,6 +287,8 @@ export class Viewer {
     for (const t of ['captureNoteTimer', 'hideNoteTimer', 'inviteTimer', 'idleTimer', 'viewTimer', 'clipNoteTimer', 'cursorNoteTimer']) clearTimeout(this[t]);
     this.pointer?.detach();
     this.ownPointer?.remove();
+    this.sharper?.remove();
+    this.sharper = null;
     this.keys?.detach();
     this.palette?.detach();
     for (const [el, type, fn, opts] of this.listeners) el.removeEventListener(type, fn, opts);
@@ -311,6 +320,7 @@ export class Viewer {
     this.zoomEl.style.transform = viewTransform(this.view);
     const zoomed = isZoomed(this.view);
     if (this.pointer) this._reportView();
+    this.sharper?.soon();
     this.root.classList.toggle('zoomed', zoomed);
     this.$('optZoom').disabled = !zoomed;
   }
@@ -891,7 +901,7 @@ export class Viewer {
     const panel = this.$('stats');
     if (panel.hidden) return;
     const route = this.session.via === 'relay' ? 'worker' : selectedRoute(report);
-    const lines = statsLines(sum, { pingMs: this.pingMs, decoder: snap.video?.decoder, route });
+    const lines = statsLines(sum, { pingMs: this.pingMs, decoder: snap.video?.decoder, route, sharpened: !!this.sharper?.on });
     if (this.status.fps != null || this.status.kbps != null) {
       lines.push(['PC sends', `${this.status.fps ?? '–'} fps, ${this.status.kbps ?? '–'} kbit/s`]);
     }
@@ -1783,6 +1793,7 @@ export class Viewer {
     this.pan = { x, y };
     this.video.style.objectPosition = this._shape() === 'fill' ? `${(x * 100).toFixed(2)}% ${(y * 100).toFixed(2)}%` : '';
     this.ownPointer?.place();
+    this.sharper?.update();
   }
 
   // Says how much a "fill" picture leaves out, or how much "stretch" squeezes, for this window and this PC.
@@ -2124,6 +2135,8 @@ export class Viewer {
 
     $('optAutoReconnect').checked = !!this.prefs.get('autoReconnect');
     this._on($('optAutoReconnect'), 'change', e => this.prefs.set('autoReconnect', e.target.checked));
+    $('optSharpen').checked = !!this.prefs.get('sharpen');
+    this._on($('optSharpen'), 'change', e => { this.prefs.set('sharpen', e.target.checked); this.sharper?.update(); });
   }
 
   _renderKeys() {

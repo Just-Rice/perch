@@ -47,14 +47,14 @@ test('opened directly: runs', async () => {
   await page.close();
 });
 
-test('one of its files does not load at first: the page still starts, by itself', async () => {
+for (const file of ['js/shared/renew.js', 'js/connect.js', 'css/perch.css']) test(`one of its files (${file}) does not load at first: the page still starts, by itself`, async () => {
   const page = await openPage(stack, 'about:blank');
   await page.send('Network.enable');
-  await page.send('Network.setBlockedURLs', { urls: ['*/js/shared/renew.js'] });
+  await page.send('Network.setBlockedURLs', { urls: [`*/${file}`] });
   await page.goto(stack.connectUrl());
   await sleep(1500);
   await page.send('Network.setBlockedURLs', { urls: [] });
-  const st = await page.waitFor(STATE);
+  const st = await page.waitFor(`[...document.querySelectorAll('link[rel=stylesheet]')].every(l => l.sheet) && (${STATE})`);
   assert.equal(st.home, true);
   await page.close();
 });

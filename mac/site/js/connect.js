@@ -10,6 +10,8 @@
 // aren't shared with the top-level site either, since browsers keep a frame's storage apart.
 // The rest of the page (js/ui/app.js) is only loaded once the check passes.
 
+window.perchRuns = true; // (js/platform.js loads the page again without it)
+
 function allowedHere() {
   return window.origin !== 'null';
 }

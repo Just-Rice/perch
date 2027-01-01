@@ -152,8 +152,8 @@ async function main() {
   });
   pushStatus();
   rendezvous.start(15000).then(
-    () => log.info(`rendezvous: ${rendezvous.connectedCount} of ${rendezvous.brokers.length} brokers connected`),
-    e => log.warn(`${e.message}; still trying in the background`));
+    () => { reachable = true; log.info(`rendezvous: ${rendezvous.connectedCount} of ${rendezvous.brokers.length} brokers connected`); },
+    e => { reachable = rendezvous.connectedCount > 0; log.warn(`${e.message}; still trying in the background`); });
 
   // --- Setup page (built separately; optional so the host still works without it) ---
   const setupMod = await optionalImport(() => import('./setup-server.mjs'), 'setup-server.mjs', log);

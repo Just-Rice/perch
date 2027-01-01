@@ -53,6 +53,7 @@ const SPELL_ECHO = 4_000_000;
 const LOOK_ECHO = 5_000_000;         // see _look
 const OPEN_ECHO = 6_000_000, OPEN_BYTES = 12000, OPEN_WAIT_MS = 400, OPEN_APART_MS = 4; // see open
 const LOOK_BYTES = 32 * 1024, LOOK_LATE_MS = 100, LOOK_FOR_MS = 120, LOOK_AGREE = 1.5, LOOK_AGAIN_MS = 30000, LOOK_ANSWER_MS = 3000, LOOK_HOLD_MS = 700, LOOK_NEAR_MS = 40;
+const WHOLE_MOST_MS = 1500;           // the most time a whole picture is given (_behindMs)
 const DRAIN_MS = 1000, DRAIN_EVEN = 0.6; // see _judgeDrain
 const UNEVEN = 1.6;                   // see _judgeFirst
 const PROVEN_FOR_MS = 10000;         // how long a picture that got through fast speaks for the link (provenSince)
@@ -542,6 +543,7 @@ export class WsMediaSender {
     this.ackedBytes = 0;
     this.acks = false;      // this viewer acks
     this.firstFull = false; // as much went out before the first ack as may (_beforeFirstAck), and isn't all acked yet
+    this.whole = { sent: Infinity, by: 0 }; // the last whole picture sent, and when it should be through (_behindMs)
     this.drain = null;      // [time, bytes] of the acks since frames were first held back, until one goes out again (_judgeDrain)
     this.spell = { at: -Infinity, wait: SPELL_MS, rose: false, n: 0, run: null }; // see _trySpell
     this.opening = null;    // timing the link before the first picture, and what waits for it (open)
@@ -615,9 +617,13 @@ export class WsMediaSender {
   get _maxQueued() { return Math.max(256 * 1024, this.bitrate.target * 1000 / 8 / 2); }
 
   // How far behind the viewer is: how long ago the oldest frame it hasn't acked was sent, less what any frame takes.
+  // (For a whole picture and what follows it, counted from when it has had its time on a link as fast as the bitrate: 9 kB are
+  // 0.5 s at 150 kbit/s, and the small ones behind it wait that long. Taken for late, they were held back, and to go on took
+  // another whole picture, which the next ones waited behind, every 0.8 s.)
   _behindMs(t) {
     if (!this.acks || !this.inflight.length) return 0;
-    return t - this.inflight[0][1] - this._minRtt() - ACK_GAP_MS;
+    const at = this.inflight[0][1], { sent, by } = this.whole;
+    return t - (at >= sent ? Math.max(at, by) : at) - this._minRtt() - ACK_GAP_MS;
   }
 
   // A viewer that acks (every one that takes sound inside video does: they came later), none acked yet, and this frame
@@ -718,6 +724,7 @@ export class WsMediaSender {
     const bytes = data.length;
     this.peer._send(T.VIDEO, videoPayload({ keyframe, ptsUs, data, audio }));
     this.inflight.push([ptsUs, t, bytes, !this.inflight.length]);
+    if (keyframe) this.whole = { sent: t, by: t + Math.min(WHOLE_MOST_MS, bytes * 8 / this.bitrate.target) };
     if (this.inflight.length > 600) this.inflight.shift(); // a viewer that stopped acking
     this.window.sent++;
     this.counters.bytes += bytes;

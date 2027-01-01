@@ -42,11 +42,12 @@ export class PointerInput {
   // comes in on the display beyond). Called with null when the pointer leaves the picture.
   constructor({ surface, video, session, view, size, enabled = () => true, onActivity = () => {}, touchpad = () => false,
     onSwipe = () => {}, swipesOn = () => false, layout = { get: () => FIT, pan: () => {} }, mouseSpeed = () => 1, onEdge = () => null,
-    ctrlHeld = () => false, pinches = () => false, onMoved = () => {} }) {
+    ctrlHeld = () => false, pinches = () => false, onMoved = () => {}, onScrolled = () => {} }) {
     // onMoved({x, y}): this page moved the PC's pointer there.
+    // onScrolled(): a turn of the wheel (or of two fingers) went out.
     // mouseSpeed(): how far a captured mouse moves the PC's pointer, 1 = as far as on this screen.
     Object.assign(this, { surface, video, session, view, size, enabled, onActivity, touchpad, onSwipe, swipesOn, layout, mouseSpeed, onEdge,
-      ctrlHeld, pinches, onMoved });
+      ctrlHeld, pinches, onMoved, onScrolled });
     this.swipe = new SwipeDetector();
     this.clicks = new ClickCounter();
     this.wheel = new WheelAccumulator();
@@ -299,6 +300,7 @@ export class PointerInput {
       if (!w) return;
       this.wheelAt = performance.now();
       this.session.sendInput(w);
+      this.onScrolled();
     };
     const wait = MOVE_GAP_MS - (performance.now() - (this.wheelAt ?? -Infinity));
     if (wait <= 0) { clearTimeout(this.wheelTimer); send(); return; }

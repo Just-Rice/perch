@@ -108,6 +108,7 @@ async function main() {
   ipc.on('event', ev => controller.handleEvent(ev));
   ipc.on('video', f => controller.handleVideo(f));
   ipc.on('audio', f => controller.handleAudio(f));
+  ipc.on('still', f => controller.handleStill(f));
   ipc.on('error', e => { log.error('IPC stream broken:', e.message); quit(1); });
   ipc.on('close', () => { log.info('the app closed our stdin; quitting'); quit(0); });
   ipc.start();

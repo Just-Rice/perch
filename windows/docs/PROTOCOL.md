@@ -340,6 +340,18 @@ viewer → Mac: `{t:"quality", preset}` (`smooth | balanced | sharp`; `fast`, th
 of the picture on the viewer's screen in device pixels, for Macs with `view` in `caps`: the Mac never sends a bigger
 picture than that), `{t:"ping", n, ts}`, `{t:"bye"}`.
 
+**Still pictures** (`stills` in `caps`; Roost only so far, never for guests). On a slow link the running picture is small, so that
+scrolling stays smooth, and small type is hard to read in it. While the screen stands still the link has next to nothing to do: then
+the PC sends one H.264 picture as large as `view` allows, beside the running one, which stays as it is. `{t:"stills", on}` from the
+viewer says whether it shows them (it needs WebCodecs and WebGL). The picture comes in parts, on at most 85% of what the link
+carries: `{t:"still-part", id, i, of: [w, h] (with i = 0), last: true (with the last), data}`: `data` put together is the base64 of
+one key frame (Annex B), `of` is the size of the running picture it was made beside. The viewer draws it over the running one, but
+for the blocks of 16 × 16 pixels of the *running* picture (counted by rows from 0) that have changed since:
+`{t:"still-changed", id, on: [block…], off: [block…]}`, no longer as in that still, and as in it again. It may come before the still
+does; one about a newer still holds for the one shown as far as `on` goes. `{t:"still-off"}`: the screen has moved on, none of it is
+to be shown any more. The PC compares the screen itself, so a viewer never shows what is no longer there; it also hides the still
+for 0.6 s after its own wheel turns.
+
 For Macs with `window` in `caps` (never for guests): `{t:"windows"}` asks which windows are on screen (answered with
 `{t:"windows", list: [{id, app, title, width, height}]}`, front to back, sizes in points);
 `{t:"window", id}` shows only that window, `id: null` the whole display again; `{t:"fit", w, h}` reshapes the window
@@ -418,6 +430,7 @@ stdout (host → app). stderr is the host's log. Every frame is `[u32 big-endian
 | `0x02` VIDEO | app → host | `u8 flags` (bit 0 keyframe) · `u64 BE pts µs` · H.264 Annex-B access unit (SPS/PPS before every keyframe) |
 | `0x03` AUDIO | app → host | `u64 BE pts µs` · one Opus packet (20 ms, 48 kHz stereo) |
 | `0x04` EVENT | app → host | JSON event (below) |
+| `0x05` STILL | app → host | Roost only: `u32 BE number` · `u16 BE width` · `u16 BE height` of the running picture · one larger H.264 picture (“Still pictures”) |
 | `0x10` COMMAND | host → app | JSON command (below) |
 | `0x11` INPUT | host → app | JSON input message from the table above, already validated |
 | `0x12` MIC | host → app | `u16 BE sequence number` · one Opus packet of the viewer's microphone |

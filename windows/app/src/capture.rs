@@ -8,6 +8,7 @@ use crate::media::opus::AudioPipeline;
 use crate::media::yuv::I420;
 use crate::planner::Rect;
 use crate::sizing::{self, AudioLevels, CaptureRequest};
+use crate::still::Stills;
 use crate::system::{self, AudioCapture, DisplayInfo, SourceError, VideoSource};
 use crate::clock;
 use serde_json::{json, Value};
@@ -22,6 +23,8 @@ pub trait Sink: Send + Sync {
     fn can_send_video(&self) -> bool;
     fn audio(&self, pts_us: u64, packet: &[u8]);
     fn event(&self, e: Value);
+    /// A larger picture of a screen that stands still (still.rs), its number and the running picture's size.
+    fn still(&self, _id: u32, _small: (usize, usize), _annex_b: &[u8]) {}
 }
 
 /// Makes the picture source for a display: the real screen or the test pattern.
@@ -86,6 +89,7 @@ enum Msg {
     Reconfigure { w: usize, h: usize, fps: u32, kbps: u32, max_qp: Option<u8>, high: bool, region: Option<Rect> },
     Move(Rect),
     Pointer(bool),
+    Stills(Option<u32>),
     Stop,
 }
 
@@ -137,13 +141,15 @@ pub struct CaptureController {
     /// Tells of the pointer while the picture is without it.
     pub looker: Option<LookerFactory>,
     pointer: Option<PointerWatch>,
+    /// The longest edge of a still picture beside a smaller running one (still.rs), for a viewer that takes them.
+    still: Option<u32>,
 }
 
 impl CaptureController {
     pub fn new(sink: Arc<dyn Sink>, sources: SourceFactory, audio_factory: AudioFactory, displays: Displays, find_window: FindWindow) -> Self {
         Self { sink, sources, audio_factory, displays, find_window, session: None, shown: Arc::new(Mutex::new(None)),
             audio: None, pipeline: Arc::new(Mutex::new(None)), levels: AudioLevels::NORMAL, last_request: None,
-            pending_size: None, failures: Arc::new(Mutex::new(vec![])), looker: None, pointer: None }
+            pending_size: None, failures: Arc::new(Mutex::new(vec![])), looker: None, pointer: None, still: None }
     }
 
     pub fn levels(&self) -> AudioLevels { self.levels }
@@ -192,6 +198,14 @@ impl CaptureController {
         let _ = s.tx.send(Msg::Fps(fps));
         info!("{fps} fps from now");
         self.emit_started();
+    }
+
+    /// Still pictures so large from now on (0: none): see still.rs. For this capture and those after it, until it stops.
+    pub fn set_stills(&mut self, edge: i64) {
+        let edge = (edge > 0).then(|| sizing::clamp_edge(edge));
+        if self.still == edge { return; }
+        self.still = edge;
+        if let Some(s) = &self.session { let _ = s.tx.send(Msg::Stills(edge)); }
     }
 
     /// Starts capture, or changes what is being captured.
@@ -290,8 +304,9 @@ impl CaptureController {
         let failures = self.failures.clone();
         let req = request.clone();
         let source_name = source.name();
+        let still = self.still;
         let thread = std::thread::Builder::new().name("roost-video".into()).spawn(move || {
-            run_session(rx, source, encoder, req, display, sink, sources, failures);
+            run_session(rx, source, encoder, req, region, still, display, sink, sources, failures);
         }).expect("video thread");
         info!("capture started: {source_name} at {w}x{h}, {} fps, {} kbit/s{}, audio {} (in {} ms: screen {}, encoder {} alongside)",
             request.fps, request.kbps, request.max_qp.map(|q| format!(", detail cap QP {q}")).unwrap_or_default(), request.audio,
@@ -341,6 +356,7 @@ impl CaptureController {
     /// Stops capture. `notify` false is for when there is no host left to tell.
     pub fn stop(&mut self, reason: &str, notify: bool) {
         self.last_request = None;
+        self.still = None;
         self.teardown();
         if let Some(mut a) = self.audio.take() { a.stop(); }
         *self.pipeline.lock().unwrap() = None;
@@ -405,7 +421,7 @@ impl Gate {
 }
 
 #[allow(clippy::too_many_arguments)]
-fn run_session(rx: Receiver<Msg>, mut source: Box<dyn VideoSource>, mut enc: H264, request: CaptureRequest, display: DisplayInfo,
+fn run_session(rx: Receiver<Msg>, mut source: Box<dyn VideoSource>, mut enc: H264, request: CaptureRequest, mut region: Option<Rect>, still: Option<u32>, display: DisplayInfo,
                sink: Arc<dyn Sink>, sources: SourceFactory, failures: Arc<Mutex<Vec<String>>>) {
     let mut gate = Gate { awaiting: true };
     let mut pic = I420::new(enc.width, enc.height);
@@ -413,7 +429,8 @@ fn run_session(rx: Receiver<Msg>, mut source: Box<dyn VideoSource>, mut enc: H26
     let mut fps = request.fps;
     let mut max_qp = request.max_qp;
     let mut pointer = request.pointer;
-    let mut region: Option<Rect> = None;
+    let mut stills = Stills::new(still, Instant::now());
+    let mut again: Option<I420> = None; // the running picture before a still was read, until it has been read again
     let mut last_encode = Instant::now() - Duration::from_secs(10);
     let mut pacer = Pacer { due: Instant::now() };
     let (mut tally, began) = (Tally::default(), Instant::now());
@@ -435,7 +452,8 @@ fn run_session(rx: Receiver<Msg>, mut source: Box<dyn VideoSource>, mut enc: H26
                 Ok(Msg::MaxQp(q)) => if q != max_qp { max_qp = q; relaxed = false; rebuild_cap(&mut enc, q); },
                 Ok(Msg::Fps(f)) => { fps = f; enc.set_fps(f); pacer = Pacer { due: Instant::now() }; }
                 Ok(Msg::Pointer(on)) => { pointer = on; source.draw_pointer(on); }
-                Ok(Msg::Move(r)) => { region = Some(r); source.configure(region, enc.width, enc.height); }
+                Ok(Msg::Stills(edge)) => if let Some(e) = stills.set_edge(edge) { sink.event(e); },
+                Ok(Msg::Move(r)) => { if let Some(e) = stills.forget() { sink.event(e); } region = Some(r); source.configure(region, enc.width, enc.height); }
                 Ok(Msg::Reconfigure { w, h, fps: f, kbps, max_qp: q, high, region: r }) => {
                     match enc.resized(w, h, f, kbps, q, high) {
                         Ok(()) => {
@@ -446,6 +464,7 @@ fn run_session(rx: Receiver<Msg>, mut source: Box<dyn VideoSource>, mut enc: H26
                             region = r;
                             source.configure(region, w, h);
                             pic = I420::new(w, h);
+                            if let Some(e) = stills.forget() { sink.event(e); }
                             have = false; // the old size; a picture of the new size arrives in a moment
                             gate.awaiting = true;
                         }
@@ -463,7 +482,7 @@ fn run_session(rx: Receiver<Msg>, mut source: Box<dyn VideoSource>, mut enc: H26
         if !wait.is_zero() { std::thread::sleep(wait.min(LONGEST_SLEEP)); }
         if wait > LONGEST_SLEEP { continue; }
 
-        let got = match source.next(&mut pic, Duration::from_millis(40)) {
+        let mut got = match source.next(&mut pic, Duration::from_millis(40)) {
             Ok(g) => { lost_since = None; g }
             Err(SourceError::Lost(why)) => {
                 // Display mode change, the lock screen or a UAC prompt (the secure desktop can't be captured), a
@@ -484,6 +503,27 @@ fn run_session(rx: Receiver<Msg>, mut source: Box<dyn VideoSource>, mut enc: H26
             }
         };
         let now = Instant::now();
+        if got {
+            if let Some(e) = stills.new_picture(&pic, now) { sink.event(e); }
+            // (Read again after a still, and the same: nothing the running picture hasn't got. Taken for a new one it was sharpened once more,
+            // which left the bitrate's keeper another account at the next scroll: its first picture was often 40 KB, not 1 to 5, and came 22% later.)
+            if again.take().is_some_and(|was: I420| (&was.y, &was.u, &was.v) == (&pic.y, &pic.u, &pic.v)) { got = false; }
+        } else if have && lost_since.is_none() {
+            if let Some(e) = stills.quiet(now) { sink.event(e); }
+            let r = region.unwrap_or(display.rect);
+            if let Some((w, h)) = stills.due((r.w as u32, r.h as u32), (enc.width, enc.height), now) {
+                // The same screen once more, larger; then the running picture's size again (its next one is a repeat of the last).
+                let mut big = I420::new(w, h);
+                source.configure(region, w, h);
+                let read = source.next(&mut big, Duration::ZERO);
+                source.configure(region, enc.width, enc.height);
+                again = Some(pic.clone());
+                if matches!(read, Ok(true)) {
+                    let to = sink.clone();
+                    stills.make(big, &pic, enc.kbps(), now, move |id, small, data| to.still(id, small, data));
+                } else { stills.later(now); }
+            }
+        }
         let idle = now - last_encode;
         let repeat = have && (idle >= REPEAT_AFTER
             || (gate.awaiting && idle >= KEYFRAME_RETRY)
@@ -546,10 +586,11 @@ mod tests {
     use super::*;
 
     #[derive(Default)]
-    struct Collect { frames: Mutex<Vec<(bool, u64, usize)>>, audio: Mutex<usize>, events: Mutex<Vec<Value>> }
+    struct Collect { frames: Mutex<Vec<(bool, u64, usize)>>, audio: Mutex<usize>, events: Mutex<Vec<Value>>, stills: Mutex<Vec<(u32, Vec<u8>)>> }
     impl Sink for Collect {
         fn video(&self, k: bool, pts: u64, d: &[u8]) -> bool { self.frames.lock().unwrap().push((k, pts, d.len())); true }
         fn can_send_video(&self) -> bool { true }
+        fn still(&self, id: u32, _: (usize, usize), d: &[u8]) { self.stills.lock().unwrap().push((id, d.to_vec())); }
         fn audio(&self, _: u64, _: &[u8]) { *self.audio.lock().unwrap() += 1; }
         // ("film" comes whenever the encoder says so, also between the others.)
         fn event(&self, e: Value) { if e["e"] != "film" { self.events.lock().unwrap().push(e); } }
@@ -616,6 +657,95 @@ mod tests {
         c.capture(CaptureRequest { max_edge: 640, fps: 30, kbps: 1500, ..Default::default() });
         assert!(*seen.lock().unwrap(), "a picture went out while the sound was still starting");
         c.stop("requested", true);
+    }
+
+    /// A screen that stands still, and moves on when told to.
+    struct Paper { w: usize, h: usize, seed: Arc<Mutex<u8>>, last: Option<u8>, sizes: Arc<Mutex<Vec<usize>>> }
+    impl VideoSource for Paper {
+        fn configure(&mut self, _: Option<Rect>, w: usize, h: usize) { (self.w, self.h, self.last) = (w, h, None); self.sizes.lock().unwrap().push(w); }
+        fn next(&mut self, out: &mut I420, timeout: Duration) -> Result<bool, SourceError> {
+            let seed = *self.seed.lock().unwrap();
+            if self.last == Some(seed) { std::thread::sleep(timeout.min(Duration::from_millis(5))); return Ok(false); }
+            self.last = Some(seed);
+            assert_eq!((out.width, out.height), (self.w, self.h));
+            for (i, y) in out.y.iter_mut().enumerate() { *y = if (i / 9 + (i / self.w + seed as usize * 5) / 13) % 3 == 0 { 40 } else { 220 }; }
+            Ok(true)
+        }
+        fn name(&self) -> String { "paper".into() }
+    }
+
+    /// Beside a small running picture that stands still comes one still picture at the size asked for, with no whole picture in the
+    /// running one; when the screen moves on the host is told, and another comes.
+    #[test]
+    fn a_still_picture_comes_beside_a_small_running_one() {
+        let (sink, seed, sizes) = (Arc::new(Collect::default()), Arc::new(Mutex::new(0u8)), Arc::new(Mutex::new(vec![])));
+        let (s, now, seen): (Arc<dyn Sink>, _, _) = (sink.clone(), seed.clone(), sizes.clone());
+        let mut c = CaptureController::new(s,
+            Arc::new(move |_, _| Ok(Box::new(Paper { w: 0, h: 0, seed: now.clone(), last: None, sizes: seen.clone() }) as Box<dyn VideoSource>)),
+            Arc::new(|feed| Ok(Box::new(system::SyntheticAudio::start(feed)) as Box<dyn AudioCapture>)),
+            Arc::new(|| vec![system::synthetic_display()]), Arc::new(|_| None));
+        let wait = |what: &str, ok: &dyn Fn() -> bool| {
+            let t = Instant::now();
+            while !ok() { assert!(t.elapsed() < Duration::from_secs(10), "{what}"); std::thread::sleep(Duration::from_millis(10)); }
+        };
+        c.capture(CaptureRequest { max_edge: 960, fps: 30, kbps: 3000, ..Default::default() });
+        std::thread::sleep(SHARPEN_FOR + Duration::from_millis(300));
+        assert!(sink.stills.lock().unwrap().is_empty(), "a viewer that never asked gets none");
+        let sent = sink.frames.lock().unwrap().len();
+        c.set_stills(1920);
+        wait("the first still", &|| sink.stills.lock().unwrap().len() == 1);
+        std::thread::sleep(Duration::from_millis(900));
+        assert_eq!(sink.stills.lock().unwrap().len(), 1, "one is enough");
+        assert!(sink.frames.lock().unwrap().len() <= sent + 2, "the running picture, read again after it, is no new one to be sharpened");
+        use openh264::formats::YUVSource;
+        let d = sink.stills.lock().unwrap()[0].1.clone();
+        assert_eq!(openh264::decoder::Decoder::new().unwrap().decode(&d).unwrap().unwrap().dimensions(), (1920, 1080));
+        assert_eq!(*sizes.lock().unwrap(), vec![960, 1920, 960], "read once larger, and back at the running size");
+        assert_eq!(sink.frames.lock().unwrap().iter().filter(|f| f.0).count(), 1, "the running picture goes on without a whole one");
+        *seed.lock().unwrap() = 1;
+        wait("word of it", &|| sink.events.lock().unwrap().iter().any(|e| e["e"] == "still-stale" && e["share"].as_f64().unwrap() > 0.5));
+        wait("the next still", &|| sink.stills.lock().unwrap().len() == 2);
+        assert_eq!(sink.frames.lock().unwrap().iter().filter(|f| f.0).count(), 1);
+        c.stop("requested", true);
+    }
+
+    /// Measures, doesn't judge: the first pictures of a scroll on a link of 600 kbit/s, their time after it began and their size, with
+    /// still pictures and without. `cargo test --release first_of_a_scroll -- --ignored --nocapture`
+    #[test]
+    #[ignore]
+    fn first_of_a_scroll() {
+        // Lines of something like small type.
+        let path = std::env::temp_dir().join(format!("roost-scroll-{}.png", std::process::id()));
+        let (w, h, mut n) = (1920usize, 2700usize, 7u32);
+        let mut grey = vec![250u8; w * h];
+        for y in (20..h - 20).step_by(22) { for x in (40..w - 40).step_by(3) {
+            n = n.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+            for r in 0..14 { if n >> (8 + r) & 1 == 1 && n % 7 != 0 { grey[(y + r) * w + x] = 40; grey[(y + r) * w + x + 1] = 90; } }
+        } }
+        let mut e = png::Encoder::new(std::fs::File::create(&path).unwrap(), w as u32, h as u32);
+        e.set_color(png::ColorType::Grayscale);
+        e.write_header().unwrap().write_image_data(&grey).unwrap();
+        std::env::set_var("ROOST_SYNTHETIC_PAGE", &path);
+        std::env::set_var("ROOST_SYNTHETIC_READING", "4");
+        let runs: Vec<_> = [0i64, 1920, 0, 1920].map(|edge| std::thread::spawn(move || {
+            let sink = Arc::new(Collect::default());
+            let mut c = controller(sink.clone());
+            let t = clock::now_us();
+            c.capture(CaptureRequest { max_edge: 640, fps: 30, kbps: 600, ..Default::default() });
+            c.set_stills(edge);
+            std::thread::sleep(Duration::from_millis(33_000));
+            c.stop("requested", true);
+            let frames = sink.frames.lock().unwrap();
+            let mut out = format!("stills {edge}, {} made\n", sink.stills.lock().unwrap().len());
+            for k in 0..4u64 {
+                let from = t + (4 + 7 * k) * 1_000_000;
+                let list = |a: u64, b: u64| frames.iter().filter(|f| f.1 > a && f.1 < b).map(|f| format!("{}:{:.1}", (f.1 as i64 - from as i64) / 1000, f.2 as f64 / 1000.0)).collect::<Vec<_>>().join("  ");
+                out += &format!("  the 2.4 s before (ms:KB) {}\n  after {}\n", list(from - 2_400_000, from), list(from, from + 400_000));
+            }
+            out
+        })).into_iter().collect();
+        for r in runs { println!("{}", r.join().unwrap()); }
+        std::fs::remove_file(&path).unwrap();
     }
 
     /// Measures, doesn't judge: how long `capture` takes to start at 1080p when the screen capture itself takes

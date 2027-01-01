@@ -3,6 +3,7 @@ mod lines;
 pub mod moved;
 pub mod opus;
 mod page;
+mod rows;
 mod sharp;
 pub mod synthetic;
 pub mod yuv;

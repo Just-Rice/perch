@@ -12,7 +12,7 @@ import { tmpdir } from 'node:os';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { EventEmitter } from 'node:events';
-import { FrameReader, T, encodeJson, encodeVideo, encodeAudio } from '../src/ipc.mjs';
+import { FrameReader, T, encodeFrame, encodeJson, encodeVideo, encodeAudio } from '../src/ipc.mjs';
 import { splitAnnexB, groupAccessUnits } from '../src/h264.mjs';
 import { fromBase32, totp } from '../src/totp.mjs';
 
@@ -163,6 +163,15 @@ export class FakeApp extends EventEmitter {
   }
 
   event(obj) { this._write(encodeJson(T.EVENT, obj)); }
+
+  // A still picture (src/still.mjs) beside a running one of `width` × `height`.
+  still(id, width, height, data) {
+    const head = Buffer.alloc(8);
+    head.writeUInt32BE(id, 0);
+    head.writeUInt16BE(width, 4);
+    head.writeUInt16BE(height, 6);
+    this._write(encodeFrame(T.STILL, Buffer.concat([head, data])));
+  }
 
   setPermissions(p) {
     this.permissions = { ...this.permissions, ...p };

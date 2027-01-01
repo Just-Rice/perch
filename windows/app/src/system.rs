@@ -123,10 +123,16 @@ pub struct SyntheticVideo {
     region: Option<Rect>,
     w: usize,
     h: usize,
+    page: Option<synthetic::Page>,
+    /// Where the page was last time.
+    at: Option<usize>,
+    stood: bool,
 }
 
 impl SyntheticVideo {
-    pub fn new(fps: u32) -> Self { Self { fps: fps.max(1), start: Instant::now(), last_index: None, region: None, w: 0, h: 0 } }
+    pub fn new(fps: u32) -> Self {
+        Self { fps: fps.max(1), start: Instant::now(), last_index: None, region: None, w: 0, h: 0, page: synthetic::Page::asked(), at: None, stood: false }
+    }
 }
 
 impl VideoSource for SyntheticVideo {
@@ -135,6 +141,7 @@ impl VideoSource for SyntheticVideo {
         self.w = w;
         self.h = h;
         self.last_index = None;
+        self.at = None;
     }
 
     fn next(&mut self, out: &mut I420, timeout: Duration) -> Result<bool, SourceError> {
@@ -144,7 +151,17 @@ impl VideoSource for SyntheticVideo {
             let index = (self.start.elapsed().as_micros() / frame.as_micros()) as u64;
             if self.last_index != Some(index) {
                 self.last_index = Some(index);
+                let at = self.page.as_ref().map(|p| p.at(self.start.elapsed()));
+                // (A page that stands still is no new picture, as with a real screen.)
+                if at.is_some() && at == self.at { self.stood = true; continue; }
+                // (For tests/e2e/look.bench.mjs: from here to the viewer's screen is how long a flick takes to show.)
+                if at.is_some() && self.at.is_some() && std::mem::take(&mut self.stood) { crate::info!("the page is flicked on"); }
+                self.at = at;
                 if out.width != self.w || out.height != self.h { *out = I420::new(self.w, self.h); }
+                if let (Some(p), Some(at)) = (&mut self.page, at) {
+                    p.draw(out, at, self.region.map(|r| (r.x, r.y, r.w, r.h)));
+                    return Ok(true);
+                }
                 synthetic::draw(out, index, self.region.map(|r| (r.x, r.y, r.w, r.h)));
                 return Ok(true);
             }

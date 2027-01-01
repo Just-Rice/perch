@@ -2,6 +2,7 @@
 //! in BT.709 video range, which the encoder also writes into the stream's VUI so browsers show the right colours.
 use openh264::formats::YUVSource;
 
+use super::rows::{weights, Rows};
 use std::ops::Range;
 
 /// An I420 picture with tightly packed planes.
@@ -53,16 +54,8 @@ fn taps(src: usize, dst: usize) -> Vec<Taps> {
             let s = (((i as f64 + 0.5) * scale) as usize).min(src - 1);
             return Taps { start: s, weights: vec![4096] };
         }
-        let (a, b) = (i as f64 * scale, (i as f64 + 1.0) * scale);
-        let (first, last) = (a.floor() as usize, (b.ceil() as usize).min(src));
-        let mut w: Vec<f64> = (first..last).map(|s| (b.min(s as f64 + 1.0) - a.max(s as f64)).max(0.0)).collect();
-        let sum: f64 = w.iter().sum();
-        w.iter_mut().for_each(|x| *x /= sum);
-        let mut q: Vec<u16> = w.iter().map(|x| (x * 4096.0).round() as u16).collect();
-        // Make the weights add up to exactly 4096 so flat colours stay flat.
-        let total: i32 = q.iter().map(|x| *x as i32).sum();
-        if let Some(m) = q.iter_mut().max() { *m = (*m as i32 + 4096 - total) as u16; }
-        Taps { start: first, weights: q }
+        let (start, weights) = weights((i * src) as i64, ((i + 1) * src) as i64, dst as i64);
+        Taps { start, weights }
     }).collect()
 }
 
@@ -86,10 +79,10 @@ impl Filter {
     fn at(&self, i: usize) -> (usize, &[u16]) { (self.start[i], &self.weights[i * self.per..][..self.per]) }
 }
 
-/// The source rows one output row covers, weighted into one line, with 8 fractional bits (at most 255·256).
+/// The source rows one output row covers, weighted into one line (its bytes from `left` on), with 8 fractional bits (at most 255·256).
 #[inline(always)]
-fn down(src: &Bgra, start: usize, weights: &[u16], line: &mut [u16]) {
-    let row = |k: usize| &src.data[(start + k) * src.stride..][..line.len()];
+fn down(src: &Bgra, start: usize, weights: &[u16], left: usize, line: &mut [u16]) {
+    let row = |k: usize| &src.data[(start + k) * src.stride + left..][..line.len()];
     match *weights {
         // One to three rows (up to half the size) in one go: the line is written once and never read back.
         [a] => { let r = row(0); for (o, p) in line.iter_mut().zip(r) { *o = ((*p as u32 * a as u32) >> 4) as u16; } }
@@ -184,6 +177,8 @@ pub struct Converter {
     down: Filter,
     /// Where the last picture went: only there can the next be made by its changed rows alone.
     into: Option<(usize, usize, usize)>,
+    /// Where each row is read from, for the sizes used last, the latest first: after a still picture (still.rs) the running one goes on as it was.
+    rows: Vec<Rows>,
 }
 
 impl Converter {
@@ -200,7 +195,13 @@ impl Converter {
             self.sizes = sizes;
             (self.across, self.down) = if plain || w == 0 || h == 0 { Default::default() } else { (Filter::new(src.width, w), Filter::new(src.height, h)) };
         }
-        let pairs = match changed {
+        if let Some(at) = self.rows.iter().position(|r| r.sizes == sizes) { self.rows[..=at].rotate_right(1); }
+        else if let Some(rows) = Rows::new(sizes) { self.rows.insert(0, rows); self.rows.truncate(2); }
+        let placed = self.rows.first().is_some_and(|r| r.sizes == sizes);
+        let pairs = if placed {
+            let on = self.rows[0].next(src, changed);
+            if changed.is_none() { vec![0..h.div_ceil(2)] } else { runs(&on) }
+        } else { match changed {
             None => vec![0..h.div_ceil(2)],
             Some(rows) => {
                 let mut on = vec![false; h.div_ceil(2)];
@@ -212,7 +213,7 @@ impl Converter {
                 }
                 runs(&on)
             }
-        };
+        } };
         self.fill(src, w, h, out, &pairs);
         self.into = Some((out.y.as_ptr() as usize, out.width, out.height));
     }
@@ -222,8 +223,8 @@ impl Converter {
         if src.width == w && src.height == h { return bands(plain_each(), w, h, out, pairs, |first, y, u, v| plain_band(src.data, src.stride, w, h, first, y, u, v)); }
         if w == 0 || h == 0 { return; }
         // Two rows at a time are scaled and converted while they are still in the processor's cache.
-        let (fx, fy) = (&self.across, &self.down);
-        bands(SCALED_EACH, w, h, out, pairs, |first, y, u, v| scaled_band(src, fx, fy, w, h, first, y, u, v));
+        let (fx, fy, rows) = (&self.across, &self.down, self.rows.first().filter(|r| r.sizes == (src.width, src.height, w, h)));
+        bands(SCALED_EACH, w, h, out, pairs, |first, y, u, v| scaled_band(src, fx, fy, rows, w, h, first, y, u, v));
     }
 }
 
@@ -322,7 +323,7 @@ fast! { fn plain_band(src: &[u8], stride: usize, w: usize, h: usize, first: usiz
     }
 } }
 
-fast! { fn scaled_band(src: &Bgra, fx: &Filter, fy: &Filter, w: usize, h: usize, first: usize, y: &mut [u8], u: &mut [u8], v: &mut [u8]) {
+fast! { fn scaled_band(src: &Bgra, fx: &Filter, fy: &Filter, places: Option<&Rows>, w: usize, h: usize, first: usize, y: &mut [u8], u: &mut [u8], v: &mut [u8]) {
     let cw = w.div_ceil(2);
     let mut line = vec![0u16; src.width * 4];
     let mut rows = vec![0u8; w * 8];
@@ -331,8 +332,12 @@ fast! { fn scaled_band(src: &Bgra, fx: &Filter, fy: &Filter, w: usize, h: usize,
         let two = r + 1 < h;
         let (s0, s1) = rows.split_at_mut(w * 4);
         for (r, row) in [(r, &mut *s0), (r + 1, &mut *s1)].into_iter().take(1 + two as usize) {
-            let (start, weights) = fy.at(r);
-            down(src, start, weights, &mut line);
+            if let Some(p) = places {
+                for (x, start, weights) in p.stretches(r) { down(src, start, &weights, x.start * 4, &mut line[x.start * 4..x.end * 4]); }
+            } else {
+                let (start, weights) = fy.at(r);
+                down(src, start, weights, 0, &mut line);
+            }
             across_any(&line, fx, row);
         }
         two_rows(s0, if two { Some(s1) } else { None }, w, &mut y[p * 2 * w..], u, v);

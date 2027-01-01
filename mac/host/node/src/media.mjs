@@ -168,6 +168,9 @@ const PROBE_BYTES = 24_000;
 // first one on a fast link far away.
 const OPEN_BYTES = 36_000, OPEN_KBPS = 750, OPEN_MS = 1500, OPEN_AGAIN = 8000, TELL_AT_ONCE = true;
 const LEAD_ECHO = 1_000_000; // the echoes ahead of a probe are numbered from here
+// Before that, while the encoder starts: AHEAD_BYTES of padding between two echoes, see MediaSender.open.
+const AHEAD_BYTES = 12_000, AHEAD_ECHO = 6_000_000, AHEAD_WAIT_MS = 400, AHEAD_APART_MS = 4;
+const PADDING = 255, PADDED = PADDING + 30; // all a packet may have of it, and what it is with its header
 const PROBE_MS = 240; // ... and at first no more than the link remembered takes in this long (24 kB are 320 ms at 600 kbit/s)
 // While going by a poor link remembered, a whole new picture (and what waited behind it) goes at most this much faster: at 2.5 times the
 // bitrate, 300 KB on a 3 Mbit/s link overflowed its buffer by itself and lost 37 packets of 250.
@@ -455,12 +458,12 @@ export class BitrateController {
   // caught up; climbing back at the usual quick pace ran into the same wall three seconds later (tests/e2e/
   // latency.bench.mjs, PERCH_TEST_NETEM and PERCH_BENCH_HINT, December 2026). On a link that is better today it
   // climbs 15% a second past it (not the 3% of a ceiling found in this session).
-  startFrom(kbps) {
+  startFrom(kbps, why = 'the link as it was last time') {
     const t = this.now();
     if (!(kbps > 0) || this.lastDecrease || t - this.bornAt >= HINT_FOR_MS) return;
     // A link that carried at least the preset's own starting rate: start there (even where a cautious start was set).
     if (kbps >= this.preset.kbps) {
-      if (this.startHint && this.target < this.preset.kbps) { this.why = 'the link as it was last time'; this._set(this.preset.kbps); }
+      if (this.startHint && this.target < this.preset.kbps) { this.why = why; this._set(this.preset.kbps); }
       this.startHint = 0;
       return;
     }
@@ -471,7 +474,7 @@ export class BitrateController {
     this.ceilingFor = CEILING_MEMORY_MS;
     this.ceilingHinted = true;
     if (this.startHint >= this.target) return;
-    this.why = 'the link as it was last time';
+    this.why = why;
     this._set(this.startHint);
   }
 
@@ -514,6 +517,21 @@ export class BitrateController {
     this.ceilingGuessed = kbps < FLOOR_KBPS * 2;
     this._set(to);
     return true;
+  }
+
+  // A big picture and a look at the link after it both say this is what it carries (WsMediaSender._look). Slower than what is being
+  // sent: as noteMeasured. Not slower: where to stop, before the climb finds out. Returns whether the target fell.
+  noteLimit(kbps) {
+    if (this.noteMeasured(kbps)) return true;
+    const t = this.now(), to = this._clamp(kbps * MEASURED_SHARE);
+    if (this.spent || kbps >= this.preset.kbps) return false;
+    this.why = `a whole picture got through at ${Math.round(kbps)}`;
+    this.ceiling = Math.max(1, kbps);
+    this.ceilingAt = this.hintAt = t;
+    this.ceilingFor = CEILING_MEMORY_MS;
+    this.ceilingHinted = this.ceilingWifi = this.ceilingGuessed = false;
+    if (to > this.target) { this._set(to); this.lastIncrease = t; }
+    return false;
   }
 
   // Over the relay: nothing has gone out for a while, for what is still on its way, and that comes in steadily at `kbps`, less than half
@@ -1781,6 +1799,8 @@ export class MediaSender {
     this.leads = 0;
     this.opening = null; // the first whole picture of a session, while it tells how fast the link is: see OPEN_BYTES
     this.opened = false;
+    this.ahead = null;       // timing the link before the first picture, and what waits for it: see open
+    this.openedSlow = false; // that said it is slow
     this.haste = 1;      // times the target: how fast a whole picture leaves on a link that crawls, see HURRY_EVERY_MS
     this.hurried = null; // that picture
     this.again = null;   // the last whole picture since, while a slow link is taken at its word: see _againFrom
@@ -1818,7 +1838,7 @@ export class MediaSender {
         // still showed fewer pictures, the slowest twentieth of them 100 ms later: real.bench.mjs, 24 December 2026.)
         const b = this.bitrate;
         if (b.earlyVerdict) return this.again?.of === f && this.again.sent < PROBE_BYTES ? 0 : b.ceiling * 0.95;
-        return !this.pacer.patient() || this._probing() ? 0 : this.linkKbps ? this.linkKbps * 0.95 : b.room * ROOM_OVER;
+        return !this.pacer.patient() || this._probing() ? 0 : this.linkKbps ? this.linkKbps * 0.95 : b.room * (this.openedSlow ? 0.95 : ROOM_OVER); // (measured just now, not remembered: open)
       },
       onSent: f => { if (f.keyframe || this.pacer.whole(f)) this.bigGone = { at: this.now(), until: this._thereBy(f), keyframe: f.keyframe, seq: this.vseq, lost: this.received?.at(-1)?.lost ?? 0 }; this._waitArrived(f); this._measure(f); this._watchBehind(f.bytes); },
       swiftKbps: () => (this.bitrate.unspent ? this.swift.kbps : 0),
@@ -1864,6 +1884,69 @@ export class MediaSender {
       }));
     }
     if (video?.onRtcp) this.subs.push(video.onRtcp.subscribe(p => this._onRtcp(p)));
+  }
+
+  // The first picture goes in the size the link can carry, as over the relay (WsMediaSender.open). It was as large as the screen, and what
+  // its first 36 kB said came when they had filled the link's buffer: at 1 Mbit/s the picture that fits it waited behind them.
+  // So AHEAD_BYTES go between two echoes before there is a picture, and that waits for the answer, at most AHEAD_WAIT_MS. It is
+  // padding, which every browser drops unseen: over the data channel, as the relay's, it would wait for that one's own slow
+  // start, and a fast link far away look slow. From the right code to the first picture, medians of 24 (6 at 500 kbit/s) before and now: 4.1 and
+  // 1.4 s at 500 kbit/s, 1.88 and 1.32 s at 1 Mbit/s, 1.1 s both at 2, but 1280 across and not 960; of all packets, 736 and 40 lost
+  // to a full buffer (tests/e2e/look.bench.mjs, rate=1000,delay=30, December 2026). Returns how long until all of it has gone, ms.
+  open() {
+    if (!this.echo || !this.video || this.ahead || this.begun) return 0;
+    const o = this.ahead = { at: this.now(), sent: 0, first: 0, bytes: 0, held: [], timers: [] };
+    this.echo(AHEAD_ECHO);
+    o.timers.push(setTimeout(() => {
+      o.sent = this.now();
+      while (o.bytes < AHEAD_BYTES) { this._sendPadding(); o.bytes += PADDED; }
+      this.echo(AHEAD_ECHO + 1);
+    }, AHEAD_APART_MS));
+    o.timers.push(setTimeout(() => this._aheadOver(o, 0), AHEAD_WAIT_MS));
+    for (const timer of o.timers) timer.unref?.();
+    return AHEAD_APART_MS;
+  }
+
+  _aheadEcho(n) {
+    const o = this.ahead, t = this.now();
+    if (!o) return;
+    if (n === AHEAD_ECHO) { o.first ||= t; return; }
+    if (!o.first) return;
+    const kbps = Math.round(o.bytes * 8 / Math.max(1, t - o.first - (o.sent - o.at)));
+    this.log?.debug?.(`the link before the first picture: an echo after ${Math.round(o.first - o.at)} ms, ${o.bytes} bytes after ${Math.round(t - o.at)}: ${kbps} kbit/s`);
+    this._aheadOver(o, kbps);
+  }
+
+  // `kbps`: what the link carries, or 0, not known.
+  _aheadOver(o, kbps) {
+    if (this.ahead !== o) return;
+    for (const timer of o.timers) clearTimeout(timer);
+    this.ahead = null;
+    // (No answer by then: slow for certain, if the first echo is back and the rest is not.)
+    if (!kbps && o.sent && o.first) kbps = Math.round(o.bytes * 8 / Math.max(1, this.now() - o.first));
+    const b = this.bitrate, was = b.target;
+    if (kbps && kbps < was * 0.95) {
+      b.startFrom(Math.max(RTP_FLOOR_KBPS, kbps), 'timed before the first picture');
+      if (b.target < was) {
+        this.openedSlow = true;
+        this.answered = { t: this.now(), seq: this.vseq }; // (what the padding lost is no news)
+        // (Another size: what was made in the old one is of no use, and a whole picture in the new one comes by itself.)
+        if (this.onSlow(b.target, true)) return;
+      }
+    }
+    // (As fast as a whole picture leaves, about: it needn't stop after 36 kB to ask again, a round trip on a far link.)
+    if (kbps >= this.pacer.rateKbps() * this.pacer.burst * HELD_UP) this.opened = true;
+    for (const frame of o.held) this.pushVideo(frame);
+  }
+
+  // A packet of nothing else, in the video's own order.
+  _sendPadding() {
+    this.vseq = (this.vseq + 1) & 0xffff;
+    const header = new RtpHeader({ payloadType: 96, sequenceNumber: this.vseq, timestamp: 0, marker: false, ssrc: 0, padding: true });
+    const { sendTime } = this._extensionIds();
+    if (sendTime) header.extensions = [{ id: sendTime, payload: absSendTime() }];
+    this.totals.videoPackets++;
+    this.video.sendRtp(new RtpPacket(header, Buffer.alloc(PADDING, 0).fill(PADDING, PADDING - 1))).catch?.(() => {});
   }
 
   start() {
@@ -1932,7 +2015,8 @@ export class MediaSender {
     return !!this.echo && this.bitrate.ceilingHinted && !this.bitrate.lastDecrease && !this.stillPoor && !this.linkKbps && this.probe.sent < this._probeSize();
   }
 
-  _probeSize() { return Math.min(this.probe.size, this.probe.size / PROBE_BYTES * this.bitrate.room * PROBE_MS / 8); }
+  // (Half of it for a link measured just now, see open: only to see that it wasn't held up for a moment then.)
+  _probeSize() { return Math.min(this.probe.size, this.probe.size / PROBE_BYTES * this.bitrate.room * PROBE_MS * (this.openedSlow ? 0.5 : 1) / 8); }
 
   _waitArrived(f) {
     if (!f.keyframe || !this.pacer.piled || !this.echo) return;
@@ -2397,6 +2481,7 @@ export class MediaSender {
     // (Without a number it answers "still there?", see Session._checkSilent; and `undefined` is also what no measurement waits for.)
     if (!Number.isFinite(n)) return;
     if (n <= 0) { this._judgeFirst(n); return; }
+    if (n >= AHEAD_ECHO) { this._aheadEcho(n); return; }
     if (n > AFRESH_ECHO) { this._afreshEcho(n); return; }
     if (n > WATCH_ECHO) { this._watchEcho(n); return; }
     if (n === this.arrived) { this.pacer.nextAt = Math.min(this.pacer.nextAt, this.pacer.now() + DECODER_READY_MS); return; }
@@ -2612,6 +2697,8 @@ export class MediaSender {
 
   pushVideo({ keyframe, ptsUs, data }) {
     if (!this.enabled) return;
+    if (this.ahead && this.now() - this.ahead.at >= AHEAD_WAIT_MS) this._aheadOver(this.ahead, 0);
+    if (this.ahead) { this.ahead.held.push({ keyframe, ptsUs, data: Uint8Array.from(data) }); return; }
     this.totals.encoded++;
     this.cameGaps.note(this.now());
     if (this.watch.eased?.held) return;
@@ -2965,6 +3052,8 @@ export class MediaSender {
 
   stop() {
     this.enabled = false;
+    for (const timer of this.ahead?.timers ?? []) clearTimeout(timer);
+    this.ahead = null;
     clearTimeout(this.watch.timer);
     this.watch.eased = null;
     clearTimeout(this.keyframeTimer);

@@ -4,6 +4,7 @@
 // A session starts unauthenticated and stays that way until every check for its route has passed over this exact
 // connection's binding value. Until then nothing is sent but sign-in messages: no picture, no sound, and input is
 // ignored. The controller ("hub") owns the app and decides which signed-in session is the active one.
+import { StillSender } from './still.mjs';
 import { renewProof, renewProofFits } from '../../site/js/shared/renew.js';
 import { randomBytes } from 'node:crypto';
 import { bindingHash, bindProof, quickChallenge, sdpFingerprint } from '../../site/js/shared/bind.js';
@@ -92,6 +93,7 @@ export class Session {
     this.pinged = false;        // this viewer pings (older ones may not)
     this.heard = false;         // anything from it since the last check (_checkSilent)
     this.heardAt = 0;           // when it last said something
+    this.behind = null;         // what waits to be sent behind the few kB that time the link (_signedIn)
     this.renewKey = null;       // for a new path, once signed in (shared/renew.js)
     this.renewN = 0;            // the last attempt at one
     this.renews = false;        // its page can use one
@@ -183,9 +185,16 @@ export class Session {
   }
 
   _send(obj) {
+    if (this.behind && obj.t !== 'echo' && obj.t !== 'nothing') { this.behind.push(obj); return true; }
     const ch = this.peer.channels.control;
     if (ch.readyState !== 'open') return false;
     try { ch.send(JSON.stringify(obj)); return true; } catch { return false; }
+  }
+
+  _sendBehind() {
+    const all = this.behind;
+    this.behind = null;
+    for (const obj of all ?? []) this._send(obj);
   }
 
   // --- WebRTC setup (driven by src/signaling.mjs) ---
@@ -546,6 +555,9 @@ export class Session {
     };
     this.media = this._makeMedia();
     this.renewKey = toB64url(randomBytes(32));
+    // (Behind the few kB that time the link, a few ms: WsMediaSender.open.)
+    const wait = this.media.open?.() ?? 0;
+    if (wait) { this.behind = []; this._timer(() => this._sendBehind(), wait); }
     this._send({ t: 'ready', name: this.store.macName, hv: this.hub.hv, ...info, renew: this.renewKey });
     this.media.start();
     if (this.earlyView && !this.guest) this._handleReady({ t: 'view', ...this.earlyView });
@@ -607,6 +619,21 @@ export class Session {
     if (this.governor.filmNow(target, this.wantedEdge()) === undefined) return;
     this.log?.info?.(`picture at most ${this.captureEdge()} wide (all of it moves, at ${target} kbit/s)`);
     this.hub.captureChanged(this);
+  }
+
+  // How large a still picture of a screen that stands still may be (still.mjs), 0 for none.
+  stillEdge() {
+    return this.takesStills && !this.guest && !this.away && !this.resting && !this._holdsSize() ? this.wantedEdge() : 0;
+  }
+
+  // The app's still pictures, and its word on what has changed since.
+  takeStill(still) {
+    if (this.state === 'ready' && this.stillEdge() && !this.pathless) this._stills().give(still);
+  }
+  stillChanged(ev) { if (this.state === 'ready' && this.takesStills && !this.pathless) this._stills().changed(ev); }
+  _stills() {
+    return this.still ??= new StillSender({ send: m => this._send(m), waiting: () => this.peer.channels.control.bufferedAmount ?? 0,
+      kbps: () => this.media.bitrate.target, relay: this.transport === 'relay', log: this.log });
   }
 
   // What to capture at right now: wantedEdge, less if the link can't carry it (unless the preset holds its size).
@@ -744,6 +771,7 @@ export class Session {
     this.pathless = true;
     this.log?.info('the relay connection ended: waiting for its viewer');
     this.media.stop();
+    this.still?.stop();
     this._rest();
   }
 
@@ -914,7 +942,7 @@ export class Session {
         // there. Judged before it, against the whole display (2560 pixels across, which needs 6 Mbit/s at 60), a
         // 1280-pixel picture on a fast link started at 30 and waited out four readings, eight seconds, for 60.
         if (first && this.media) {
-          if (Number.isFinite(msg.kbps)) this.media.bitrate.startFrom(Math.max(FLOOR_KBPS, Math.round(msg.kbps)));
+          if (Number.isFinite(msg.kbps) && !this.media.openedSlow) this.media.bitrate.startFrom(Math.max(FLOOR_KBPS, Math.round(msg.kbps)));
           this._presetRates();
           // (The size that goes with it from the first picture on. Two readings later, four seconds, every session on a link known
           // to carry 1 Mbit/s or less stood still for 0.2 s while the smaller picture took the first one's place.)
@@ -929,11 +957,19 @@ export class Session {
         }
         // The first one is what the PC waits for before starting the picture (controller.mjs, FIRST_VIEW_WAIT_MS).
         if (first || this.captureEdge() !== before || this.drawsPointer !== drew) this.hub.captureChanged(this);
+        this.hub.stillsChanged?.(this);
         return;
       }
+      case 'stills':
+        // It can show a still picture over a smaller running one, or no longer wants to.
+        this.takesStills = msg.on === true;
+        if (!this.takesStills) this.still?.stop(true);
+        this.hub.stillsChanged?.(this);
+        return;
       case 'display':
         if (!this.hub.hasDisplay(msg.id) || msg.id === this.display) return;
         this.display = msg.id;
+        this.still?.stop(true);
         this.window = null; // a window chosen on the other display doesn't carry over
         this.hub.captureChanged(this);
         return;
@@ -950,6 +986,7 @@ export class Session {
         const id = msg.id === null ? null : (Number.isInteger(msg.id) && msg.id > 0 && msg.id <= 0xffffffff ? msg.id : undefined);
         if (id === undefined || id === (this.window ?? null)) return;
         this.window = id;
+        this.still?.stop(true);
         this.hub.captureChanged(this);
         return;
       }
@@ -1009,6 +1046,8 @@ export class Session {
         if (on === this.away) return;
         this.away = on;
         this.silent = 0;
+        if (on) this.still?.stop();
+        this.hub.stillsChanged?.(this);
         this.log?.info(on ? 'viewer out of sight: picture paused, sound goes on' : 'viewer back: picture resumed');
         clearTimeout(this.restTimer);
         if (on) {
@@ -1071,6 +1110,7 @@ export class Session {
     const clean = validateInput(msg, channel);
     if (!clean) { this.stats.inputRejected++; return; }
     this.lastInputAt = this.now();
+    if (clean.t !== 'm') this.still?.hold();
     if (this.hub.input(this, clean)) this.stats.inputForwarded++;
   }
 
@@ -1168,6 +1208,7 @@ export class Session {
       if (!frame.keyframe) return;
       this.needKey = false;
     }
+    this.still?.noteVideo(frame.data.length);
     this.media.pushVideo(frame);
   }
   pushAudio(frame) { if (this.state === 'ready') this.media.pushAudio(frame); }
@@ -1182,6 +1223,7 @@ export class Session {
 
   end(reason, { sendBye = true } = {}) {
     if (this.state === 'ended') return;
+    this._sendBehind();
     const wasReady = this.state === 'ready';
     clearTimeout(this.restTimer);
     // Answered, but the connection never came up: said in host.log, as two reconnects in a row that went nowhere (the
@@ -1197,6 +1239,7 @@ export class Session {
     }
     this.state = 'ended';
     this.endReason = reason;
+    this.still?.stop();
     this.ws?.early?.close();
     for (const id of this.timers) { clearTimeout(id); clearInterval(id); }
     this.timers.clear();

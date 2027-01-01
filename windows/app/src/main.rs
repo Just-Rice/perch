@@ -23,6 +23,7 @@ mod planner;
 mod pointer;
 mod selftest;
 mod sizing;
+mod still;
 mod sys;
 mod system;
 

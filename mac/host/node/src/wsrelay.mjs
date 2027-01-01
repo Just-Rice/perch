@@ -50,6 +50,9 @@ const FIRST_LATE_MS = 50;            // a round trip this much over the shortest
 const SPELL_MS = 3000, SPELL_MOST_MS = 60000, SPELL_ANSWER_MS = 3000; // see _trySpell
 const TRY_BYTES = 24000, TRY_FOR_MS = 240; // so much at most, and no more than the bitrate as it is takes in this long
 const SPELL_ECHO = 4_000_000;
+const LOOK_ECHO = 5_000_000;         // see _look
+const OPEN_ECHO = 6_000_000, OPEN_BYTES = 12000, OPEN_WAIT_MS = 400, OPEN_APART_MS = 4; // see open
+const LOOK_BYTES = 32 * 1024, LOOK_LATE_MS = 100, LOOK_FOR_MS = 120, LOOK_AGREE = 1.5, LOOK_AGAIN_MS = 30000, LOOK_ANSWER_MS = 3000, LOOK_HOLD_MS = 700, LOOK_NEAR_MS = 40;
 const WHOLE_MOST_MS = 1500;           // the most time a whole picture is given (_behindMs)
 const DRAIN_MS = 1000, DRAIN_EVEN = 0.6; // see _judgeDrain
 const UNEVEN = 1.6;                   // see _judgeFirst
@@ -543,6 +546,9 @@ export class WsMediaSender {
     this.whole = { sent: Infinity, by: 0 }; // the last whole picture sent, and when it should be through (_behindMs)
     this.drain = null;      // [time, bytes] of the acks since frames were first held back, until one goes out again (_judgeDrain)
     this.spell = { at: -Infinity, wait: SPELL_MS, rose: false, n: 0, run: null }; // see _trySpell
+    this.opening = null;    // timing the link before the first picture, and what waits for it (open)
+    this.openedSlow = false; // ... said it is slow, and no picture has shown otherwise yet
+    this.look = { at: -Infinity, wait: LOOK_AGAIN_MS, n: 0, run: null }; // see _look
     this.firsts = null;     // the first acks, until they have said how fast the link is or FIRST_MS is over
     this.rtt = null;        // ms, the newest round trip from an ack
     this.ackAt = -Infinity; // the newest ack,
@@ -573,6 +579,7 @@ export class WsMediaSender {
     this.waitingForKeyframe = true;
     this.counters = { since: this.now(), bytes: 0, frames: 0 };
     this.firsts = { at: this.now(), last: 0, min: Infinity, step: null, proven: 0, rtts: [], key: 0 }; // see _judgeFirst
+    if (!this.opening) this.open();
     this.askKeyframe('session started');
     // Twice a second: tell the bitrate controller how the link is doing. With acks a round trip is measured about
     // five times a second, and a queue showed in two readings once a second only when it had grown to 170–250 ms.
@@ -639,11 +646,60 @@ export class WsMediaSender {
     return Number.isFinite(min) ? min : 0;
   }
 
+  // The first picture goes in the size the link can carry. It was as large as the screen whatever the link: 233 kB, 2.1 s to come
+  // at 1 Mbit/s, and at 500 kbit/s the viewer, hearing nothing for 3.4 s, took the connection for lost and began again: 7 to 10 s
+  // (windows/tests/e2e/look.bench.mjs, December 2026). The encoder needs 150 ms or so to start, so meanwhile OPEN_BYTES go between
+  // two echoes, and the time between those is what the link took for them. (No more than a new TCP connection sends without
+  // waiting, or a far link looks slow.) Ahead of the session's `ready`: the page is busy for 90 to 180 ms once it has that, and
+  // answered both late, at once. The picture waits for the answer at most OPEN_WAIT_MS; on a fast link it is there first. A page or
+  // Wi-Fi held up just then reads as slow too: the first picture shows it, and the size is back with the next (onAck).
+  // Returns how long until all of it has gone, ms: what is sent before then would arrive in the middle of it.
+  open() {
+    if (!this.echo || !this.peer.av || this.opening) return 0;
+    const o = this.opening = { at: this.now(), sent: 0, first: 0, held: [], timers: [] };
+    this.echo(OPEN_ECHO);
+    // (A moment later, or the first echo travels as one with what is behind it, and is as late.)
+    o.timers.push(setTimeout(() => { o.sent = this.now(); this.echo(null, OPEN_BYTES); this.echo(OPEN_ECHO + 1); }, OPEN_APART_MS));
+    o.timers.push(setTimeout(() => this._opened(o, 0), OPEN_WAIT_MS));
+    for (const timer of o.timers) timer.unref?.();
+    return OPEN_APART_MS;
+  }
+
+  _openEcho(n) {
+    const o = this.opening, t = this.now();
+    if (n === OPEN_ECHO && o) o.first ||= t;
+    if (n !== OPEN_ECHO + 1 || !o?.first) return;
+    const kbps = Math.round(OPEN_BYTES * 8 / Math.max(1, t - o.first - (o.sent - o.at)));
+    this.log?.debug?.(`the link before the first picture: an echo after ${Math.round(o.first - o.at)} ms, ${OPEN_BYTES} bytes after ${Math.round(t - o.at)}: ${kbps} kbit/s`);
+    this._opened(o, kbps);
+  }
+
+  // `kbps`: what the link carries, or 0, not known.
+  _opened(o, kbps) {
+    if (this.opening !== o) return;
+    for (const timer of o.timers) clearTimeout(timer);
+    this.opening = null;
+    // (No answer by then: slow for certain, if the first echo is back and the rest is not.)
+    if (!kbps && o.sent && o.first) kbps = Math.round(OPEN_BYTES * 8 / Math.max(1, this.now() - o.first));
+    const b = this.bitrate, was = b.target;
+    if (kbps && kbps < was * 0.95) {
+      b.startFrom(Math.max(RTP_FLOOR_KBPS, kbps), 'timed before the first picture');
+      if (b.target < was) {
+        this.openedSlow = true;
+        // (Another size: what was made in the old one is of no use, and a whole picture in the new one comes by itself.)
+        if (this.onSlow(b.target, true)) return;
+      }
+    }
+    for (const frame of o.held) this.pushVideo(frame);
+  }
+
   pushVideo({ keyframe, ptsUs, data }) {
     if (!this.enabled) return;
+    if (this.opening && this.now() - this.opening.at >= OPEN_WAIT_MS) this._opened(this.opening, 0);
+    if (this.opening) { this.opening.held.push({ keyframe, ptsUs, data: Uint8Array.from(data) }); return; }
     this.totals.encoded++; // sent or not: see Session._seen
     const t = this.now();
-    if (this.peer.bufferedAmount > this._maxQueued || this._behindMs(t) > MAX_BEHIND_MS || this._beforeFirstAck(data.length)) {
+    if (this.peer.bufferedAmount > this._maxQueued || this._behindMs(t) > MAX_BEHIND_MS || this._beforeFirstAck(data.length) || this._looking(t)) {
       // The link can't keep up: drop this frame, and start again from a keyframe once the queue has drained. Not
       // before: a keyframe asked for now is dropped too, and the next one waits out KEYFRAME_MIN_GAP_MS (on a
       // 1 Mbit/s relay the picture stayed frozen for a second or more after catching up, every time).
@@ -667,7 +723,7 @@ export class WsMediaSender {
     if (!audio) this._flushAudio();
     const bytes = data.length;
     this.peer._send(T.VIDEO, videoPayload({ keyframe, ptsUs, data, audio }));
-    this.inflight.push([ptsUs, t, bytes]);
+    this.inflight.push([ptsUs, t, bytes, !this.inflight.length]);
     if (keyframe) this.whole = { sent: t, by: t + Math.min(WHOLE_MOST_MS, bytes * 8 / this.bitrate.target) };
     if (this.inflight.length > 600) this.inflight.shift(); // a viewer that stopped acking
     this.window.sent++;
@@ -703,8 +759,13 @@ export class WsMediaSender {
         this.fast.push([t, fastest]);
       }
       const carried = this.firsts || this.bitrate.ceilingHinted || this.bitrate.guessing ? fastest : 0;
-      if (carried && this.bitrate.ceilingHinted) this.bitrate.noteProven(carried, RELAY_START_KBPS);
+      if (carried && this.bitrate.ceilingHinted) {
+        const was = this.bitrate.target;
+        this.bitrate.noteProven(carried, RELAY_START_KBPS);
+        if (this.openedSlow && this.bitrate.target > was) { this.openedSlow = false; this.onSlow(this.bitrate.target, true); } // (its size back at once)
+      }
       this._judgeFirst(t - heldMs, bytes, t - heldMs - sentAt, carried);
+      if (i === 1 && this.inflight[0][3]) this._look(t, bytes, t - heldMs - sentAt);
       // (Whatever picture it was: a window opening says as much as the one _tryLink asks for. Round trip and all, so never
       // more than the link carries: less the shortest round trip, a 400 kbit/s link read as 4.7 and over 20 Mbit/s, as every
       // round trip so far had been through a queue.)
@@ -835,7 +896,53 @@ export class WsMediaSender {
     return true;
   }
 
+  // A big picture sent with nothing else on its way says how fast the link is, once an empty round trip is known; the acks alone
+  // don't say it, as on a slow link every round trip so far was through a queue, and nothing seemed to queue. On a 1 Mbit/s link the
+  // first pictures (233, 169 and 108 kB) took 1910, 1401 and 904 ms, 970 kbit/s each, and the target went from 3000 to 6000, "link
+  // clean"; on one of 4 Mbit/s to 6000 too, and the next scroll ran into it (windows/tests/e2e/look.bench.mjs, relay=1000,15, December 2026).
+  // So an echo by itself, for the empty round trip (with more behind it, it waits for that: they travel as one). And as one picture
+  // can be wrong (Wi-Fi held it up, or a far link's TCP window was still small), a few kB more, timed: only if they say much the
+  // same is it taken. Nothing new goes out meanwhile where the picture was slower than what is being sent: a second as big would.
+  _look(t, bytes, took) {
+    const l = this.look, b = this.bitrate, least = bytes * 8 / Math.max(1, took);
+    if (!this.echo || bytes < LOOK_BYTES || took < LOOK_LATE_MS || t - l.at < l.wait || this.spell.run) return;
+    if (l.run && t - l.run.at < LOOK_ANSWER_MS) return;
+    if (least >= b.preset.kbps || (b.ceiling > 0 && !b.ceilingHinted)) return; // (enough, or where it runs out is known)
+    l.at = t;
+    l.run = { at: t, bytes, took, holds: least < b.target * 0.9, first: LOOK_ECHO + ++l.n, second: 0, kbps: 0, more: 0, empty: 0 };
+    this.echo(l.run.first);
+  }
+
+  _looking(t) { return !!this.look.run?.holds && t - this.look.at < LOOK_HOLD_MS; }
+
+  _looked(n) {
+    const l = this.look, r = l.run, b = this.bitrate, t = this.now();
+    if (n === r?.first) {
+      // (Late: behind the sound that waited for the picture, 146 ms at 1 Mbit/s and 310 at 700. That is through now, so once more.)
+      const again = !r.empty && t - r.at > LOOK_NEAR_MS;
+      r.empty = Math.min(r.empty || Infinity, t - r.at);
+      if (again) { r.at = t; this.echo(r.first = LOOK_ECHO + ++l.n); return; }
+      r.kbps = r.bytes * 8 / Math.max(1, r.took - r.empty);
+      if (r.took - r.empty < LOOK_LATE_MS || r.kbps >= b.preset.kbps) { l.run = null; return; }
+      r.more = Math.max(PROOF_BYTES, Math.min(TRY_BYTES, Math.round(r.kbps * LOOK_FOR_MS / 8)));
+      r.at = t;
+      r.holds = r.kbps < b.target * 0.95;
+      this.echo(null, r.more);
+      this.echo(r.second = LOOK_ECHO + ++l.n);
+    } else if (r?.second && n === r.second) {
+      l.run = null;
+      const kbps = r.more * 8 / Math.max(1, t - r.at - r.empty), same = kbps <= r.kbps * LOOK_AGREE;
+      this.log?.debug?.(`a look at the link: a picture got through at ${Math.round(r.kbps)} kbit/s, ${r.more} bytes after it at ${Math.round(kbps)} (empty round trip ${Math.round(r.empty)} ms)${same ? '' : ': held up for a moment, not the link'}`);
+      l.wait = same ? LOOK_AGAIN_MS : l.wait * 2;
+      if (!same || b.lastDecrease > l.at) return;
+      this.firsts = null;
+      if (b.noteLimit(Math.max(kbps, r.kbps))) this.onSlow(b.target, true);
+    }
+  }
+
   noteEcho(n) {
+    if (n >= OPEN_ECHO) { this._openEcho(n); return; }
+    if (n >= LOOK_ECHO) { this._looked(n); return; }
     const s = this.spell, r = s.run, t = this.now(), b = this.bitrate;
     if (n === r?.lead) { r.leadAt = t; return; }
     if (n !== r?.behind) return;
@@ -986,6 +1093,8 @@ export class WsMediaSender {
 
   stop() {
     this.enabled = false;
+    for (const timer of this.opening?.timers ?? []) clearTimeout(timer);
+    this.opening = null;
     clearTimeout(this.keyframeTimer);
     this.keyframeTimer = null;
     clearInterval(this.tick);

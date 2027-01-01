@@ -168,7 +168,15 @@ unsafe extern "C" fn roost_limits(encoder: *const (), picture: *mut Picture) {
 /// # Safety
 /// As above, after OpenH264 chose `q`.
 #[no_mangle]
-unsafe extern "C" fn roost_chosen(encoder: *const (), picture: *const Picture, q: i32) { of(encoder, |s| s.chosen(&*picture, q)); }
+unsafe extern "C" fn roost_chosen(encoder: *const (), picture: *const Picture, q: i32) {
+    #[cfg(test)]
+    LAST.with(|l| { let p = &*picture; *l.borrow_mut() = format!("QP {q} of {} to {}, {:2}% new{}", p.least, p.most, p.moved * 100 / p.blocks.max(1), if p.scrolled { ", scrolled" } else { "" }); });
+    of(encoder, |s| s.chosen(&*picture, q));
+}
+
+// What the last picture got, for the tests that measure.
+#[cfg(test)]
+thread_local! { pub static LAST: RefCell<String> = Default::default(); }
 
 #[cfg(test)]
 mod tests {

@@ -298,6 +298,8 @@ impl H264 {
         Ok(())
     }
 
+    pub fn kbps(&self) -> u32 { self.kbps }
+
     /// Whether it is set for a moving picture now rather than for a screen.
     pub fn moving(&self) -> bool { self.content.moving }
 
@@ -358,6 +360,22 @@ impl H264 {
             data.extend_from_slice(unsafe { std::slice::from_raw_parts(layer.pBsBuf, total) });
         }
         Ok((self.out.eFrameType, data))
+    }
+
+    /// One whole picture by itself, everywhere as fine as `qp`, in the High profile (WebCodecs plays it, not the video's own decoder).
+    pub fn still(pic: &I420, qp: u8) -> Result<Vec<u8>, String> {
+        let (w, h) = (pic.width, pic.height);
+        let cores = std::thread::available_parallelism().map(|n| n.get()).unwrap_or(1);
+        let mut p = params(w, h, 1, 50_000, Some(qp), Complexity::Medium, Self::slices_for(cores));
+        p.iMinQp = p.iMaxQp;
+        cabac(&mut p);
+        let mut enc = Raw::new()?;
+        enc.init(&p)?;
+        let mut one = Self { enc, out: Default::default(), width: w, height: h, fps: 1, kbps: 50_000, max_qp: Some(qp), high: true, slices: Self::slices_for(cores),
+            force_next: true, content: Default::default(), pace: Default::default() };
+        let (_, data) = one.encode_raw(pic, 0)?;
+        if data.is_empty() { return Err("encode: nothing came of it".into()); }
+        Ok(data)
     }
 
     /// A new target bitrate on the running encoder (no keyframe needed).
@@ -1052,6 +1070,76 @@ mod tests {
             println!("{kind:<6}{share:3}% {kbps:5} kbit/s {} first {:4.0} KB {:5.1} ms QP {:4.1}, held {:.1} of 12, dB at once {:.1}, 0.2 s {:.1}, 0.5 s {:.1}, 2.8 s {:.1}", if ask { "whole  " } else { "as now " },
                 mean(&|r| r.0.0 as f64) / 1000.0, mean(&|r| r.0.1), mean(&|r| r.0.2 as f64), mean(&|r| r.1 as f64), mean(&|r| r.2[0]), mean(&|r| r.2[1]), mean(&|r| r.2[2]), mean(&|r| r.2[3]));
         } } }
+    }
+
+    /// Shown smaller, a page scrolled by an odd number of the screen's rows was a new scene twice, then a film (rows.rs).
+    #[test]
+    fn a_page_shown_smaller_is_a_page_when_it_scrolls() {
+        use super::super::yuv::{Bgra, Converter};
+        let (w, h) = (1280usize, 720usize);
+        let page: Vec<u8> = text_page(w, h * 3, 7).into_iter().flat_map(|y| [y, y, y, 255]).collect();
+        for (sw, sh) in [(640usize, 360usize), (854, 480)] {
+            let mut e = H264::in_profile(sw, sh, 30, 800, None, 2, true).unwrap();
+            let (mut c, mut pic) = (Converter::default(), I420::new(sw, sh));
+            let (mut whole, mut most, mut row) = (0, 0, 0);
+            for i in 0..75u64 {
+                if i >= 45 { row += 25; }
+                c.convert(&Bgra { width: w, height: h, stride: w * 4, data: &page[row * w * 4..] }, sw, sh, &mut pic);
+                // (Read for three seconds, a picture every 120 ms.)
+                if i < 45 && i % 4 > 0 { continue; }
+                if let Some(f) = e.encode(&pic, false, i * 33).unwrap() { if i > 0 { whole += f.keyframe as u32; if i >= 45 { most = most.max(f.annex_b.len()); } } }
+            }
+            assert_eq!((whole, e.moving()), (0, false), "{sw}: whole pictures, a film");
+            assert!(most < 12_000, "{sw}: {most} bytes"); // (Until December 2026 40 to 60 KB.)
+        }
+    }
+
+    /// Somebody reads a real page, made smaller as for a slow link, and flicks it on, as the test page of look.bench.mjs is: what each of
+    /// the first pictures weighs, and when it is through a link that carries a quarter more than the rate. Unlike `reading_then` the page moves by any
+    /// number of the screen's rows, so mostly by part of one of the picture's.
+    /// `ROOST_SYNTHETIC_PAGE=<png> cargo test --release a_flick_after -- --ignored --nocapture`
+    #[test]
+    #[ignore]
+    fn a_flick_after_reading() {
+        use openh264::formats::YUVSource;
+        let mut page = super::super::synthetic::Page::open(std::path::Path::new(&std::env::var("ROOST_SYNTHETIC_PAGE").unwrap()), 3.0).unwrap();
+        let each = std::env::var("ROOST_EACH").is_ok();
+        for (w, kbps) in [(640usize, 400u32), (960, 800), (1280, 1600), (1920, 3000), (1920, 6000)] {
+            let h = w * 9 / 16 / 2 * 2;
+            let mut e = H264::in_profile(w, h, 30, kbps, None, 2, true).unwrap();
+            let mut d = openh264::decoder::Decoder::new().unwrap();
+            let (mut pic, mut was, mut encoded_at) = (I420::new(w, h), usize::MAX, 0u64);
+            let (mut through, mut firsts, mut late, mut db, mut shown) = (0.0f64, vec![], vec![], vec![], 0);
+            let mut soft = vec![];
+            for n in 0..(6 * 30 * 12) {
+                let at = n as u64 * 1000 / 30;
+                let row = page.at(std::time::Duration::from_millis(at));
+                let round = at % 6000;
+                let moves = row != was;
+                // (Standing still, as capture.rs: once every 120 ms, later once a second.)
+                if !moves && at - encoded_at < if round < 2000 && at > 6000 || at < 2000 { 120 } else { 1000 } { continue; }
+                if moves { page.draw(&mut pic, row, None); was = row; }
+                encoded_at = at;
+                let Some(f) = e.encode(&pic, false, at).unwrap() else { if each && round >= 3000 && round < 3400 { println!("   {:4} held", round - 3000); } continue };
+                let began = through.max(at as f64);
+                through = began + f.annex_b.len() as f64 * 8.0 / (kbps as f64 * 1.25);
+                let mut near = 0.0;
+                if let Ok(Some(y)) = d.decode(&f.annex_b) {
+                    let (st, y) = (y.strides().0, y.y());
+                    let sum: u64 = (0..h).map(|r| y[r * st..][..w].iter().zip(&pic.y[r * w..][..w]).map(|(a, b)| (a.abs_diff(*b) as u64).pow(2)).sum::<u64>()).sum();
+                    near = 10.0 * (65025.0 / (sum as f64 / (w * h) as f64).max(0.01)).log10();
+                }
+                if at < 6000 || round < 3000 { continue; }
+                if each && round < 3400 { println!("   {:4} {} {:6} bytes, through after {:4.0} ms, {:4.1} dB  {}", round - 3000, if f.keyframe { "whole" } else { "part " }, f.annex_b.len(), through - at as f64, near, super::super::sharp::LAST.with(|l| l.borrow().clone())); }
+                if round < 3034 { firsts.push(through - at as f64); }
+                if round < 3300 { soft.push(near); }
+                late.push(through - at as f64); db.push(near); shown += 1;
+            }
+            let mean = |v: &[f64]| v.iter().sum::<f64>() / v.len().max(1) as f64;
+            firsts.sort_by(f64::total_cmp); late.sort_by(f64::total_cmp);
+            println!("{w}@{kbps}: the first through after {:3.0} ms (at most {:3.0}), all {:3.0} on average, one in twenty {:3.0}; {:4.1} pictures a scroll; {:4.1} dB in the first 0.3 s, {:4.1} in all",
+                firsts[firsts.len() / 2], firsts.last().unwrap(), mean(&late), late[late.len() * 19 / 20], shown as f64 / 11.0, mean(&soft), mean(&db));
+        }
     }
 
     /// Somebody reads for eight seconds, then scrolls for one, twelve times: how much of the rate goes out in each tenth of a second,

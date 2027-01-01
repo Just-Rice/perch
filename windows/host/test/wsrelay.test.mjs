@@ -2,7 +2,7 @@
 // relay peer standing in for WebRTC (channels, keys, the viewer arriving and leaving), and sending media over a link
 // that backs up. The Worker is replaced by a stand-in fetch and an in-memory WebSocket pair; tests/e2e/relay.test.mjs
 // runs the real one.
-import test, { afterEach } from 'node:test';
+import test, { afterEach, mock } from 'node:test';
 import assert from 'node:assert/strict';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -66,6 +66,22 @@ test('saving a relay claims it, keeps its secret out of config.json, and works a
   await r.remove();
   assert.equal(s.workerRelay, null);
   assert.equal(r.state().set, false);
+});
+
+test('the same relay under a new address (a renamed workers.dev subdomain) is recognised by this PC\'s secret', async () => {
+  const s = await store();
+  const worker = fakeWorker();
+  const r = new WorkerRelay({ store: s, fetchImpl: worker.fetchImpl });
+  await r.save(BASE);
+  const secret = worker.secret;
+  const renamed = 'https://roost-relay.someone-else-now.workers.dev';
+  await r.save(renamed); // the same Worker (and its claim) answering at the new name
+  assert.deepEqual(s.workerRelay, { url: renamed, secret }, 'the new address, the same secret');
+  assert.equal(worker.calls.filter(c => c.url.includes('/v1/claim')).length, 1, 'never claimed again');
+  // A different relay, owned by another PC, at a new address: still refused.
+  const other = new WorkerRelay({ store: s, fetchImpl: fakeWorker({ claimedBy: 'cd'.repeat(32) }).fetchImpl });
+  await assert.rejects(other.save('https://roost-relay.stranger.workers.dev'), /already belongs to another PC/);
+  assert.equal(s.workerRelay.url, renamed, 'nothing changed by the refusal');
 });
 
 test('a relay owned by another Mac, a wrong address or an outage is refused with a plain message', async () => {
@@ -973,10 +989,12 @@ function fallingLink({ rate, seconds, busy = 1 }) {
   const peer = { av: true, bufferedAmount: 0, _send: (type, p) => queue.push({ left: p.length * 8, pts, key: pts % 2 === 0 }) };
   const media = new WsMediaSender({ peer, now: () => t, onKeyframe: () => { key = true; }, onBitrate: k => { target = k; targets.push([(t - 1000) / 1000, k]); },
     echo: (n, bytes = 50) => queue.push({ left: bytes * 8, n }), onSlow: k => sizes.push([(t - 1000) / 1000, k]) });
+  mock.timers.enable({ apis: ['setTimeout'] }); // (its few kB ahead of the first picture go by timers)
   media.start();
   clearInterval(media.tick);
   for (let ms = 0; ms < seconds * 1000; ms++) {
     t = 1000 + ms;
+    if (ms) mock.timers.tick(1);
     for (let can = rate(ms / 1000); can > 0 && queue.length;) {
       const n = Math.min(can, queue[0].left);
       can -= n;
@@ -996,6 +1014,7 @@ function fallingLink({ rate, seconds, busy = 1 }) {
     if (ms % 500 === 499) media._judge();
   }
   media.stop();
+  mock.timers.reset();
   return { targets, shown, sizes, end: target, at: s => targets.findLast(([when]) => when <= s)?.[1] ?? 3000 };
 }
 
@@ -1078,4 +1097,88 @@ test('the relay on a slow link from the start: the picture comes in the size tha
     assert.ok(r.sizes[0]?.[0] < 2 && r.sizes[0][1] < kbps && r.sizes[0][1] > kbps * 0.6, `${kbps}: ${JSON.stringify(r.sizes)}`);
   }
   assert.equal(fallingLink({ rate: () => 20000, seconds: 4 }).sizes.length, 0, 'a fast one: nothing to say');
+});
+
+// A session's start over a pretend relay link, on a pretend clock: `rate` kbit/s, `rtt` ms there and back, all in one line (TCP); a
+// page that answers nothing between `busy` ([from, until], ms); an encoder whose first picture is ready after 150 ms, in the size
+// it was told by then, and a new one 60 ms after it is told another. `held`: the link stands still so long, once.
+function opening(tm, { rate, rtt = 36, busy = null, held = null, seconds = 3, still = 90 }) {
+  tm.mock.timers.enable({ apis: ['setTimeout', 'setInterval', 'Date'], now: 1000 });
+  const WEIGHS = { 1920: 233_000, 1280: 130_000, 960: 73_000, 640: 36_000 }, now = () => Date.now() - 1000;
+  const sizes = [], shown = [], asked = [], line = [];
+  let edge = 1920, free = 0, pts = 0, whole = 150;
+  const carry = (bytes, done) => {
+    free = Math.max(free, now());
+    if (held && free < held[1] && free + bytes * 8 / rate > held[0]) free = Math.max(free, held[1]);
+    free += bytes * 8 / rate;
+    let at = free + rtt / 2;
+    if (busy && at > busy[0] && at < busy[1]) at = busy[1];
+    line.push({ at, done });
+  };
+  const m = new WsMediaSender({
+    peer: { bufferedAmount: 0, av: true, _send: (type, p) => { const mine = pts, size = edge; carry(p.length, at => { shown.push([Math.round(at), size]); setTimeout(() => m.onAck(mine, 0), rtt / 2); }); } },
+    onKeyframe: () => { whole = Math.max(whole, now() + 5); }, onBitrate: () => {},
+    onSlow: kbps => { const to = kbps < 500 ? 640 : kbps < 1200 ? 960 : kbps < 2500 ? 1280 : 1920; sizes.push([now(), to]); if (to === edge) return false; edge = to; whole = Math.max(150, now() + 60); return true; },
+    echo: (n, bytes = 40) => { if (n === null) asked.push(now()); carry(bytes, () => { if (n !== null) setTimeout(() => m.noteEcho(n), rtt / 2); }); },
+  });
+  const push = m.pushVideo.bind(m);
+  m.pushVideo = f => { pts = f.ptsUs; push(f); }; // (those held back until the answer too)
+  const wait = m.open();
+  m.start();
+  for (let ms = 0; ms < seconds * 1000; ms++) {
+    while (line.length && line[0].at <= ms) line.shift().done(ms);
+    if (whole !== null && ms >= whole) { whole = null; m.pushVideo({ keyframe: true, ptsUs: ms * 1000, data: new Uint8Array(WEIGHS[edge]) }); }
+    else if (ms > 150 && ms % 100 === 0) m.pushVideo({ keyframe: false, ptsUs: ms * 1000, data: new Uint8Array(still) });
+    tm.mock.timers.tick(1);
+  }
+  const out = { wait, shown, sizes, asked, target: m.bitrate.target, ceiling: m.bitrate.ceiling, first: shown[0], last: shown.at(-1) };
+  m.stop();
+  tm.mock.timers.reset();
+  return out;
+}
+
+test('a relay session’s first picture comes in the size the link carries, timed while the encoder starts', t => {
+  // (As large as the screen it took 466, 932, 1864, 3728 and 6213 ms to arrive, whatever else.)
+  for (const [rate, size, within] of [[4000, 1920, 700], [2000, 1280, 800], [1000, 960, 850], [500, 640, 1000], [300, 640, 1500]]) {
+    const r = opening(t, { rate });
+    assert.equal(r.first[1], size, `${rate} kbit/s: ${JSON.stringify(r.first)}`);
+    assert.ok(r.first[0] < within, `${rate} kbit/s: after ${r.first[0]} ms`);
+  }
+});
+
+test('... and a fast link, near or far, waits for nothing', t => {
+  for (const link of [{ rate: 50_000 }, { rate: 12_000 }, { rate: 50_000, rtt: 100 }]) {
+    const r = opening(t, link);
+    assert.equal(r.first[1], 1920, JSON.stringify(link));
+    assert.ok(r.wait <= 5 && r.first[0] <= 150 + 233_000 * 8 / link.rate + (link.rtt ?? 36) / 2 + 2, `${JSON.stringify(link)}: ${r.first[0]} ms`);
+    assert.deepEqual(r.sizes, []);
+  }
+  // Very far: for the answer, no longer.
+  assert.ok(opening(t, { rate: 50_000, rtt: 250 }).first[0] <= 270 + 38 + 125 + 2);
+  assert.equal(opening(t, { rate: 50_000, rtt: 900 }).first[1], 1920, 'no answer in time says nothing');
+});
+
+test('... and a page or a network that stood still just then: the size is back with the next picture', t => {
+  for (const link of [{ rate: 50_000, busy: [21, 160] }, { rate: 50_000, held: [3, 200] }]) {
+    const r = opening(t, link);
+    assert.equal(r.last[1], 1920, JSON.stringify(r.sizes));
+    const back = r.shown.find(([, size]) => size === 1920);
+    assert.ok(back[0] < 500, `${JSON.stringify(link)}: after ${back[0]} ms`);
+    assert.ok(r.target >= 3000, `${r.target}`);
+  }
+});
+
+test('a relay link seen to be slow by a big picture is not climbed past, whatever the round trips look like', t => {
+  // The page busy as the link was timed (both echoes at once), so the first picture came whole.
+  for (const rate of [700, 1000, 2000]) {
+    const r = opening(t, { rate, busy: [10, 220], seconds: 12 });
+    assert.equal(r.first[1], 1920, 'as before');
+    assert.ok(r.target > rate * 0.7 && r.target < rate * 1.0, `${rate}: ${r.target}`);
+    assert.ok(r.sizes[0][0] < r.first[0] + 400, `${rate}: said ${r.sizes[0][0] - r.first[0]} ms after the first picture`);
+    assert.ok(r.asked.length <= 4, `${r.asked.length} looks`); // (two of them _trySpell's)
+  }
+  // One that carries more than is being sent: where to stop, with nothing made smaller.
+  const four = opening(t, { rate: 4000, seconds: 12 });
+  assert.deepEqual(four.sizes, []);
+  assert.ok(four.target > 3000 && four.target < 4000, `${four.target}`);
 });

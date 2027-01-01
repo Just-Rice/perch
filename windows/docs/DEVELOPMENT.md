@@ -58,6 +58,11 @@ node --test --test-concurrency=1 tests/e2e/full.test.mjs               # website
 node --test --test-concurrency=1 tests/e2e/app.test.mjs                # + the real roost.exe (--synthetic)
 ```
 
+How small type looks on a slow link, and how soon a scroll shows there, is measured (not tested) by `tests/e2e/look.bench.mjs`:
+the real app shows a page of type (`--synthetic` with `ROOST_SYNTHETIC_PAGE=<png>`, and `ROOST_SYNTHETIC_READING=<seconds>` to
+have it flicked on that often) through a pretend link. `node tests/e2e/look.bench.mjs 20 rate=1000,delay=30`; its settings are
+at its top. Scrolls vary a lot from one to the next: compare fifty of each, side by side, not five.
+
 CI (`.github/workflows/windows-ci.yml`, at the top of Perch's repository) runs all of these on GitHub's Windows runners, x64 and ARM64.
 
 ## Releases

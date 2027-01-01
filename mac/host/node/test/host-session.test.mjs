@@ -1483,6 +1483,14 @@ test('guests left with the one window the owner showed see that and no more: bac
   app.event({ e: 'permissions', screen: true, accessibility: true });
   assert.ok(app.commands.slice(n).filter(c => c.c === 'capture' && c.on).every(c => c.window === 7 && c.only));
 
+  // No display at all for a moment (the lid closed), then again: their window again.
+  const { displays } = await app.call('state');
+  app.event({ e: 'displays', displays: [] });
+  n = app.commands.length;
+  app.event({ e: 'displays', displays });
+  await app.waitFor(() => shown(n)[0], { what: 'the window again' });
+  assert.deepEqual(shown(n), [1, 7, true]);
+
   // The window is closed: that was it, for the link too.
   n = app.commands.length;
   app.event({ e: 'window-gone', window: 7 });
@@ -1537,6 +1545,11 @@ test('guests left with the second display see no other once it is unplugged', as
   await app.waitFor(() => app.commands.slice(n).some(c => c.c === 'capture'), { what: 'the display that is back' });
   assert.ok(app.commands.slice(n).filter(c => c.c === 'capture').every(c => c.display === 2 && c.only && c.raise === false));
   assert.ok((await app.call('state')).guest, 'the link goes on');
+  const asked = () => app.commands.slice(n).filter(c => c.c === 'capture').length;
+  assert.equal(asked(), 1, 'once');
+  // Gone and back before the app could say so: asked for again.
+  app.event({ e: 'display-gone', display: 2 });
+  await app.waitFor(() => asked() === 2, { what: 'the display to be asked for again' });
   app.event({ e: 'displays', displays: [one] });
   assert.equal((await guest.next(['bye'], 20_000)).reason, 'removed');
   assert.ok(!app.commands.slice(n).some(c => c.c === 'capture' && c.on && c.display !== 2), 'never the other display');

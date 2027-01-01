@@ -44,6 +44,16 @@ test('by the relay, a release that went down with the old connection is said aga
   assert.equal(input.sent.length, 2, 'again, where that one dies as well');
   c._releaseAgain(performance.now() + 1);
   assert.equal(input.sent.length, 2, 'not long after');
+  // Everything let go at once (the page lost the focus): each of them, but not what is pressed anew. A button where it got to.
+  const e = linked({ pc: null, via: 'relay' }), { input: lost, pointer } = e.channels, from = performance.now();
+  e.sendInput(press('KeyW', true)); e.sendInput(press('ShiftLeft', true)); e.sendInput(button(0, true));
+  e.sendPointer({ t: 'm', x: 0.7, y: 0.2 });
+  assert.equal(pointer.sent.length, 1);
+  lost.readyState = 'closed'; lost.sent.length = 0;
+  e.sendInput({ t: 'rel' }); e.sendInput(press('ShiftLeft', true)); e.sendInput(button(2, true)); e.sendInput(button(2, false));
+  lost.readyState = 'open';
+  e._releaseAgain(from);
+  assert.deepEqual(lost.sent, [press('KeyW', false), { ...button(0, false), x: 0.7, y: 0.2 }, button(2, false)]);
   const direct = linked();
   direct.sendInput(button(0, false));
   assert.equal(direct._releases, undefined, 'a direct connection loses none');

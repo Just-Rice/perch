@@ -392,6 +392,7 @@ export class Connection {
   // Pointer moves go on the unordered channel; if it is backed up, newer moves will replace this one anyway.
   sendPointer(msg) {
     const ch = this.channels[POINTER_CHANNEL];
+    for (const b of [0, 1, 2]) { const m = this._pressed?.get(`b${b}`); if (m) this._pressed.set(`b${b}`, { ...m, x: msg.x, y: msg.y }); } // (let go where it is by then)
     if (ch && ch.readyState === 'open') {
       if (ch.bufferedAmount < POINTER_BACKLOG) ch.send(JSON.stringify(msg));
     } else {
@@ -1036,11 +1037,16 @@ export class Connection {
   // By the relay what is sent as its connection dies is lost, and nobody hears of it: a finger lifted just then, and the drag went
   // on by itself afterwards. So the last release of each key and button is kept, and said again on a new path.
   _noteRelease(msg) {
-    const id = msg.t === 'rel' ? 'rel' : msg.t === 'b' ? `b${msg.b}` : msg.t === 'k' ? msg.c : null;
+    const kept = this._releases ??= new Map(), held = this._pressed ??= new Map(), at = performance.now();
+    if (msg.t === 'rel') { // (each by itself: one pressed again meanwhile stays)
+      for (const [id, m] of held) kept.set(id, { msg: { ...m, d: false }, at });
+      held.clear();
+      return;
+    }
+    const id = msg.t === 'b' ? `b${msg.b}` : msg.t === 'k' ? msg.c : null;
     if (!id) return;
-    const kept = this._releases ??= new Map();
     kept.delete(id);
-    if (msg.d) kept.delete('rel'); else kept.set(id, { msg, at: performance.now() });
+    if (msg.d) held.set(id, msg); else { held.delete(id); kept.set(id, { msg, at }); }
   }
   _releaseAgain(since) {
     const kept = [...this._releases?.values() ?? []].filter(r => r.at >= since);

@@ -9,14 +9,21 @@ test.before(async () => { stack = await startStack(); });
 test.after(async () => { await stack?.close(); });
 test.afterEach(async () => { await stack?.closePages(); });
 
-test('small type is nearer to the original than the browser makes it, and colours stay', { timeout: 60_000 }, async () => {
+// How much nearer depends on the type: 0.6 dB (13 px) to 2.1 (bold) with the fonts of one Linux, 0.85 with Windows' own where that Linux
+// had 1.01 (January 2027). So it is measured on strokes like those of small type, the same everywhere: 1.04, and 0.71 with the usual
+// Catmull-Rom. A font only has to gain.
+for (const [what, least] of [['strokes', 0.8], ['type', 0.2]]) test(`small ${what}: nearer to the original than the browser makes it, and colours stay`, { timeout: 60_000 }, async () => {
   const page = await openPage(stack, `${stack.connectUrl()}&demo=1`);
   const r = await page.eval(`(async () => {
     const { Sharper } = await import('./js/viewer/sharper.js');
     const W = 1280, H = 720, make = (w, h) => { const c = document.createElement('canvas'); c.width = w; c.height = h; return [c, c.getContext('2d', { willReadFrequently: true })]; };
     const [big, b] = make(W, H);
     b.fillStyle = '#fff'; b.fillRect(0, 0, W, H); b.fillStyle = '#222'; b.font = '15px sans-serif';
-    for (let y = 20; y < 600; y += 20) b.fillText('Reading small type on a remote screen depends on its edges. '.repeat(3), 10 + y % 7, y);
+    if (${what === 'type'}) for (let y = 20; y < 600; y += 20) b.fillText('Reading small type on a remote screen depends on its edges. '.repeat(3), 10 + y % 7, y);
+    else for (let y = 20, n = 1; y < 600; y += 20) for (let x = 10 + y % 7; x < W - 20; x += 9) {
+      n = (Math.imul(n, 1103515245) + 12345) & 0x7fffffff; // which strokes this letter has
+      for (const [bit, X, Y, w, h] of [[16, 0, -11, 2, 11], [17, 5, -8, 2, 8], [18, 0, -8, 7, 1], [19, 0, -4, 7, 1], [20, 0, -1, 7, 1]]) if (n >> bit & 1) b.fillRect(x + X, y + Y, w, h);
+    }
     b.fillStyle = '#c33'; b.fillRect(0, 620, 640, 100); b.fillStyle = '#28c'; b.fillRect(640, 620, 640, 100);
     const [small, s] = make(W / 1.6, H / 1.6);
     s.imageSmoothingQuality = 'high';
@@ -37,7 +44,7 @@ test('small type is nearer to the original than the browser makes it, and colour
       colours: [[320, 670], [960, 670], [1270, 610]].map(([X, Y]) => [at(ours, X, Y), at(theirs, X, Y)]) };
   })()`);
   assert.deepEqual([r.on, r.size], [true, [1280, 720]]);
-  assert.ok(r.db > 1, `nearer to the original by ${r.db.toFixed(2)} dB`);
+  assert.ok(r.db > least, `nearer to the original by ${r.db.toFixed(2)} dB`);
   for (const [ours, theirs] of r.colours) ours.forEach((v, i) => assert.ok(Math.abs(v - theirs[i]) <= 3, `${ours} for ${theirs}`));
 });
 

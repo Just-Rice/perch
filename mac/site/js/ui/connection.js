@@ -861,6 +861,7 @@ export class Connection {
       this.renewMs = Math.round(performance.now() - from);
       this.log(`a path again after ${this.renewMs} ms`);
       this.send({ t: 'renews', why, quiet, took: this.renewMs }); // (for the computer's log)
+      this._releaseAgain(from - quiet - 1000);
       this.onlink('connected');
     } finally {
       run.over = true;
@@ -1030,7 +1031,23 @@ export class Connection {
 
   _sendOn(label, msg) {
     const ch = this.channels[label];
+    if (label === INPUT_CHANNEL && this.via === 'relay') this._noteRelease(msg);
     if (ch && ch.readyState === 'open') ch.send(JSON.stringify(msg));
+  }
+
+  // By the relay what is sent as its connection dies is lost, and nobody hears of it: a finger lifted just then, and the drag went
+  // on by itself afterwards. So the last release of each key and button is kept, and said again on a new path.
+  _noteRelease(msg) {
+    const id = msg.t === 'rel' ? 'rel' : msg.t === 'b' ? `b${msg.b}` : msg.t === 'k' ? msg.c : null;
+    if (!id) return;
+    const kept = this._releases ??= new Map();
+    kept.delete(id);
+    if (msg.d) kept.delete('rel'); else kept.set(id, { msg, at: performance.now() });
+  }
+  _releaseAgain(since) {
+    const kept = [...this._releases?.values() ?? []].filter(r => r.at >= since);
+    this._releases?.clear();
+    for (const r of kept) this._sendOn(INPUT_CHANNEL, r.msg);
   }
 
   // Waits for a promise, but not longer than ms, and not past the connection ending.

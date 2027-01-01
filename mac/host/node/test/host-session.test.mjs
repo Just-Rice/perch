@@ -462,6 +462,25 @@ test('backup sign-in: wrong password, right password and code; its lockout leave
   assert.equal((await app.call('debug')).signaling.listening.name, null);
 });
 
+test('the right backup password is no failed try, even when no connection comes of it', async (t) => {
+  const ctx = await pairedHost(t);
+  const { app, macName } = ctx;
+  const password = await app.call('suggestPassword');
+  await setBackupPassword(app, password);
+  const fruitless = async (fin) => {
+    const v = viewer(t);
+    await assert.rejects(v.open({ route: 'backup', macName, ...(await v.backupEarly(password)), timeoutMs: 1500, tamper: { answer: () => 'v=0\r\n', fin } }));
+  };
+  for (let i = 0; i < 6; i++) await fruitless();
+  const right = viewer(t);
+  await right.open({ route: 'backup', macName, ...(await right.backupEarly(password)) });
+  assert.equal((await right.finishBackupEarly({ code: () => app.freshCode() })).t, 'ready');
+  right.send({ t: 'bye' });
+  // Whoever only says so, without the proof, is counted.
+  for (let i = 0; i < 5; i++) await fruitless('AAAA');
+  assert.equal((await refusal(viewer(t).open({ route: 'backup', macName }))).reason, 'locked-out');
+});
+
 test('backup sign-in checked at the meeting point: a wrong password is known before connecting, and still counts', async (t) => {
   const ctx = await pairedHost(t);
   const { app, macName } = ctx;

@@ -318,8 +318,11 @@ export class Connection {
     // view: 1 says this page reports its screen size the moment it is signed in, so the first picture may wait for it.
     // high: 1: this browser takes H.264's High profile over the relay too (over WebRTC the two agree on it themselves).
     const high = this.via === 'relay' && await highProfileSupported();
-    await this.rdv.send(topic, key, this.via === 'relay' ? { t: 'answer', sid: this.sid, ws: this.answerSdp, view: 1, av: 1, ...(high ? { high: 1 } : {}), ...(this.relayWhy ? { why: this.relayWhy } : {}) }
-      : { t: 'answer', sid: this.sid, sdp: this.answerSdp, view: 1 });
+    // fin: the backup password was right, known since the offer (signin.js backupEarly). Said now, as no connection may come of it:
+    // the PC counts every try until then, and a few that never connected locked out the right password.
+    const fin = this.early?.fin?.finishLoginRequest, proven = fin ? { fin } : {};
+    await this.rdv.send(topic, key, this.via === 'relay' ? { t: 'answer', ...proven, sid: this.sid, ws: this.answerSdp, view: 1, av: 1, ...(high ? { high: 1 } : {}), ...(this.relayWhy ? { why: this.relayWhy } : {}) }
+      : { t: 'answer', ...proven, sid: this.sid, sdp: this.answerSdp, view: 1 });
     this._answeredOn = { topic, key };
     this._answeredAt = Date.now();
     if (this.via === 'relay') this._openRelaySocket();

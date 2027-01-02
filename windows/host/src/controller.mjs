@@ -699,6 +699,7 @@ export class Controller {
     const limit = this.auth.guestInfo() ? this.guestLimit ?? old : null;
     this.guestLimit = null;
     if (limit?.window) session.window = limit.window;
+    this.lockDue = false;
     // Hidden before a dropped connection or a reload: still hidden when the viewer is straight back, as they believe it is.
     // (Still hidden at the PC, however long ago that was: hidden on.)
     if (!old && this.staysHidden) this.hideNow = true;
@@ -864,6 +865,8 @@ export class Controller {
         this.capture = null;
         this.app.command('capture', { on: false });
         this.app.command('session', { active: false });
+        if (this.lockDue && reason !== 'quit') this.app.command('lock', {});
+        this.lockDue = false;
       } else if (!this.active && this.auth.guestInfo()) { // (without a link they are all on their way out: guestStop)
         this._sendCapture(this.leader); // the next guest's link now sets the bitrate
       }
@@ -884,6 +887,8 @@ export class Controller {
       this.app.command('session', { active: true, viewer: 'A guest (view only)', route: 'guest', curtain: this.staysHidden, stay: this.staysHidden,
         ...(this.appInfo?.soundTap ? { speakers: this._speakers() } : {}) });
       this._sendCapture(this.leader);
+      // (Locked behind the last of them, then: the owner asked for that.)
+      this.lockDue = wasReady && this.store.settings.lockOnDisconnect && reason !== 'quit';
       if (wasReady && reason !== 'signed-in-elsewhere') {
         this.store.activity('session', `${session.label} disconnected (${BYE_TEXT[reason] ?? reason})`);
       }
@@ -1517,6 +1522,12 @@ export class Controller {
     if (this._busy()) this.lastBusyAt = t;
     else this.workerRelay.keepRooms();
     this.workerRelay.keepPick().catch(() => {});
+    const why = this.store.unsaved;
+    if (why) {
+      this.store.note();
+      if (why !== this.saidUnsaved) this.log.warn(`what changed can't be saved for now: ${why}`);
+      this.saidUnsaved = why;
+    }
     if (this.updater?.checkForUpdate && !this.config.test && this.lastUpdateCheckAt !== null &&
         t - this.lastUpdateCheckAt >= (this.store.settings.autoUpdate ? AUTO_UPDATE_CHECK_EVERY_MS : UPDATE_CHECK_EVERY_MS)) {
       await this.checkForUpdates().catch(() => {});

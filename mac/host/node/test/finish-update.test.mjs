@@ -37,7 +37,7 @@ async function rig({ autoUpdate = false } = {}) {
       latest.checks++;
       return latest.offline ? { answered: false, update: null } : { answered: true, update: latest.release };
     },
-    installUpdate: () => { installs.push(t); return { started: true }; },
+    installUpdate: (o) => { installs.push(t); installs.ended = o?.ended; return { started: true }; },
   };
   const rendezvous = { connectedCount: 1, status: () => [] };
   const c = new Controller({ config, store, auth, rendezvous, app: { command: (name) => commands.push(name) }, updater, now });
@@ -56,6 +56,22 @@ test('the app bundle is found only when running from inside one', () => {
   assert.equal(appBundleOf('/Users/x/Applications/Perch.app/Contents/Helpers/node'), '/Users/x/Applications/Perch.app');
   assert.equal(appBundleOf('/opt/homebrew/bin/node'), null);
   assert.equal(appBundleOf('Perch.app/Contents/Helpers/node'), null, 'relative paths are not trusted');
+});
+
+test('one update at a time, until its script has ended or has had its time', async () => {
+  const r = await rig();
+  try {
+    assert.equal((await r.c.installUpdate()).already, undefined);
+    r.advance(20_000);
+    assert.equal((await r.c.installUpdate()).already, true);
+    assert.equal(r.installs.length, 1);
+    r.installs.ended(1); // (no network: again at once)
+    await r.c.installUpdate();
+    assert.equal(r.installs.length, 2);
+    r.advance(5 * 60_000 + 1);
+    await r.c.installUpdate();
+    assert.equal(r.installs.length, 3);
+  } finally { r.done(); }
 });
 
 test('a check that finds nothing newer makes the menu bar say Perch is up to date', async () => {

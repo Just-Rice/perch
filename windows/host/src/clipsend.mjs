@@ -21,7 +21,7 @@ export class ClipSender {
     this._next();
   }
 
-  // A new path: what was on the old one may be lost, so from the start.
+  // A new path: what was on the old one may be lost, so from the start. (One that had all gone out is not sent again.)
   again() { if (this.out) this.out.i = 0; }
 
   stop() {

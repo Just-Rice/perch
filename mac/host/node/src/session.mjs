@@ -119,10 +119,14 @@ export class Session {
     this.chain = Promise.resolve();
     this.controlRate = new RateLimiter(CONTROL_RATE);
     this.clipPartRate = new RateLimiter(CLIP_PART_RATE);
-    // A copied picture takes what the pictures of the screen leave of the link, a quarter to half of it (clipsend.mjs).
+    // A copied picture takes what the pictures of the screen leave of the link, at least a quarter of it (clipsend.mjs).
     this.clipOut = new ClipSender({
       send: m => this.state === 'ready' && !this.pathless && this._send(m),
-      rate: () => { const b = this.media.bitrate.target; return Math.min(b / 2, Math.max(b / 4, b * 0.8 - (this.lastSample?.kbps ?? b))); },
+      rate: () => {
+        const b = this.media.bitrate.target, rest = b * 0.8 - (this.lastSample?.kbps ?? b);
+        // (Directly the pictures don't wait behind it in one queue: twice as much.)
+        return this.transport === 'relay' ? Math.min(b / 2, Math.max(b / 4, rest)) : Math.max(b / 2, rest);
+      },
       late: () => (this.peer.channels.control.bufferedAmount ?? 0) > CLIP_WAITING || !!this.media.late,
       maxParts: Math.ceil(MAX_CLIP_B64 / CLIP_PART_CHARS), partChars: CLIP_PART_CHARS,
     });
@@ -256,7 +260,7 @@ export class Session {
       this._startMedia();
       const b = this.media.bitrate;
       if (was > 0 && !(silent && was * 0.85 >= b.target)) b.startFrom(Math.max(FLOOR_KBPS, Math.round(was)));
-      this.clipOut.again();
+      this.clipOut?.again();
       this._pathBack(this.renewN);
       return;
     }
@@ -1064,6 +1068,7 @@ export class Session {
       case 'clip-sync':
         // The viewer wants whatever is copied on the Mac from now on, as {t:'clip', auto: true, ...}.
         this.clipSync = msg.on === true;
+        if (!this.clipSync) this.clipOut.stop();
         return;
       case 'mic':
         // The viewer turned their microphone on or off: the Mac plays what they say.
@@ -1227,8 +1232,8 @@ export class Session {
       if (auto) m.auto = true;
       return this.clipOut.start(id, image, m);
     }
-    if (auto) m.auto = true;
-    this.clipOut.stop(); // (an older picture still on its way)
+    // (Newer than a picture still on its way. Text that was asked for is not: that may be of the same copy.)
+    if (auto) { m.auto = true; this.clipOut.stop(); }
     this._send(m);
   }
 

@@ -90,7 +90,7 @@ function longestWithout(kbps, video, atOnce) {
   const from = 15_000, size = Math.ceil(900_000 * 4 / 3);
   const clip = new ClipSender({ send: msg => { put(JSON.stringify(msg).length, msg.t === 'clip' ? () => { got = true; } : null); return true; },
     rate: () => { const b = m.bitrate.target; return Math.min(b / 2, Math.max(b / 4, b * 0.8 - Math.min(video, b))); },
-    late: () => queued > 48 * 1024 || m.late, maxParts: 570, partChars: 48 * 1024,
+    late: () => m.late, maxParts: 570, partChars: 48 * 1024,
     now: () => t, later: (fn, ms) => (job = { fn, at: t + ms }), cancel: () => { job = null; } });
   for (; t < 30_000; t++) {
     if (m.keyframeTimer && t - m.lastKeyframeAsk >= 500) { clearTimeout(m.keyframeTimer); m.keyframeTimer = null; m._keyframeNow('later'); }

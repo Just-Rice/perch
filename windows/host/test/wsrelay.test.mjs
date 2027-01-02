@@ -423,6 +423,23 @@ test('acks: on a still page a late round trip is said once, and a picture that w
   media.stop();
 });
 
+test('acks: by a far relay, a picture still on its way is no short round trip', () => {
+  let t = 0, acks = [];
+  const media = new WsMediaSender({ peer: { bufferedAmount: 0, _send: () => {} }, now: () => t, onKeyframe: () => {}, onBitrate: () => {} });
+  media.start();
+  const said = [], on = media.bitrate.onReport;
+  media.bitrate.onReport = function (r) { if (r.rtt !== undefined) said.push(Math.round(r.rtt * 1000)); return on.call(this, r); };
+  const target = media.bitrate.target;
+  for (; t < 30_000; t += 10) {
+    if (t % 970 === 0) { media.pushVideo({ keyframe: t === 0, ptsUs: t * 1000 + 1, data: new Uint8Array(2000) }); acks.push([t + 250, t * 1000 + 1]); }
+    while (acks.length && acks[0][0] <= t) media.onAck(acks.shift()[1], 0);
+    if (t && t % 500 === 0) media._judge();
+  }
+  assert.ok(said.length > 10 && Math.min(...said) >= 250, `${said}`);
+  assert.ok(media.bitrate.target >= target, `${target} to ${media.bitrate.target}`);
+  media.stop();
+});
+
 test('acks: a frame acked after a wait counts only its time on the way, and acks never seen leave the old behaviour', () => {
   let t = 0;
   const peer = { bufferedAmount: 0, _send: () => {} };

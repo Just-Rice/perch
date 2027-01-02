@@ -3007,6 +3007,22 @@ test('a link found good is not called slow again by the first pictures it was cl
   m.stop();
 });
 
+test('echoes of a new round are never taken for those of the one before', () => {
+  let t = 1000;
+  const asked = [], m = new MediaSender({ video: fakeSender(1111), quality: 'balanced', now: () => t, echo: n => asked.push(n) });
+  m.start();
+  for (let i = 0; i < 20; i++) { t += 17; m._measure({ bytes: 12000, sentFrom: t }); }
+  const first = asked.filter(n => n < 0).length;
+  assert.ok(first > 5 && first <= 14, `${first}`);
+  m._firstsOver();
+  m.watch.rtts = Array.from({ length: 6 }, () => [t, 40]);
+  m.sentKbps = () => 400;
+  for (let i = 0; i < 20; i++) { t += 17; m._measure({ bytes: 12000, sentFrom: t }); }
+  const all = asked.filter(n => n < 0);
+  assert.ok(all.length > first + 5 && all.length <= first + 14 && new Set(all).size === all.length, `${all}`);
+  m.stop();
+});
+
 test('a session that began in a weak moment and never carried more: tried again once nothing has cut it for a while', () => {
   const weak = [[100, 0, m => { // (from 700: more than half of it still goes, so that is no reason to look)
     Object.assign(m.bitrate, { lastDecrease: m.now(), ceiling: 700, ceilingAt: m.now() });

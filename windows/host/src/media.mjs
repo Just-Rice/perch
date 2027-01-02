@@ -2200,8 +2200,11 @@ export class MediaSender {
       // in 6 of 14 sessions of a minute. Both ways on the same pictures: 5 of 21 readings differ, each nearer with them. 1 January 2027.)
       const bytes = q.upto === undefined ? f.bytes : Math.max(f.bytes, this.sentBytes - q.upto);
       q.upto = this.sentBytes;
-      q.out.set(-++q.n, { from: f.sentFrom, bytes, sentAt: t, pace: this.pacer.whole(f) ? this.pacer._bytesPerMs(f) * 8 : 0 });
-      this.echo(-q.n);
+      q.n++;
+      // (The numbers run on: another round may begin while answers of the last one are still on their way.)
+      this.firstEcho = (this.firstEcho ?? 0) - 1;
+      q.out.set(this.firstEcho, { from: f.sentFrom, bytes, sentAt: t, pace: this.pacer.whole(f) ? this.pacer._bytesPerMs(f) * 8 : 0 });
+      this.echo(this.firstEcho);
       return;
     }
     if (this.echoing && t - this.echoing.at < 1000) return;

@@ -834,7 +834,7 @@ mod pointer_tests {
     /// One window shown: what changes beside it makes no pictures, and is there when that is shown next.
     #[test]
     fn what_changes_beside_the_shown_window_makes_no_pictures() {
-        use windows::Win32::UI::WindowsAndMessaging::{CreateWindowExW, DestroyWindow, MoveWindow, SetWindowTextW, WS_EX_TOPMOST, WS_POPUP, WS_VISIBLE};
+        use windows::Win32::UI::WindowsAndMessaging::{CreateWindowExW, DestroyWindow, GetClassNameW, MoveWindow, SetWindowTextW, WindowFromPoint, WS_EX_TOPMOST, WS_POPUP, WS_VISIBLE};
         if std::env::var_os("CI").is_none() { return; }
         let _turn = super::super::the_screen();
         let main = super::super::displays().into_iter().find(|d| d.main).unwrap();
@@ -845,6 +845,21 @@ mod pointer_tests {
             rect.x as i32 + 40, rect.y as i32 + 40, 240, 120, None, None, None, None) }.unwrap();
         let (on_it, beside) = (Rect::new(40.0, 40.0, 240.0, 120.0), Rect::new(400.0, 300.0, 240.0, 120.0));
         let mut pic = I420::new(240, 120);
+        // Is it to be seen at all? (Something covers the whole screen of some of GitHub's machines: a screenshot tells.)
+        let (mut g, mut shot) = (GdiSource::new(rect), I420::new(240, 120));
+        g.configure(Some(on_it), 240, 120);
+        let mut seen = 0;
+        for i in 0..6 {
+            unsafe { SetWindowTextW(win, if i % 2 == 0 { windows::core::w!("MW8#MW8#") } else { windows::core::w!("....") }).unwrap(); }
+            std::thread::sleep(Duration::from_millis(50));
+            seen += g.look(&mut shot).unwrap() as u32;
+        }
+        if seen < 5 {
+            let (mut class, top) = ([0u16; 64], unsafe { WindowFromPoint(POINT { x: rect.x as i32 + 60, y: rect.y as i32 + 60 }) });
+            let n = unsafe { GetClassNameW(top, &mut class) } as usize;
+            unsafe { let _ = DestroyWindow(win); }
+            return println!("0 beside: not tried, the window isn't to be seen ({seen} of 6 changes): {} is over it", String::from_utf16_lossy(&class[..n]));
+        }
         let mut count = |d: &mut Duplication, r: Rect, pic: &mut I420| {
             d.configure(Some(r), 240, 120);
             for _ in 0..6 { let _ = d.next(pic, Duration::from_millis(50)).unwrap(); }

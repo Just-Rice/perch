@@ -127,6 +127,13 @@ test('a new path over the relay is told what was said while there was none', asy
   const status = s.sent.find(m => m.t === 'status');
   assert.ok(Array.isArray(status.displays) && 'hide' in status && status.levels, JSON.stringify(status));
   assert.equal(status.display, s.display);
+  hub.handleEvent({ e: 'displays', displays: [{ id: 1, name: 'A', width: 2560, height: 1600, main: true }, { id: 2, name: 'B', width: 1920, height: 1080 }] });
+  s.sent.length = 0;
+  await s.say({ t: 'display', id: 2 }); // (chosen while there was no path)
+  assert.equal(s.sent.find(m => m.t === 'status' && m.displays)?.display, 2);
+  s.sent.length = 0;
+  await s.say({ t: 'display', id: 1 });
+  assert.ok(!s.sent.some(m => m.t === 'status' && m.displays), 'later ones are the page\'s own business');
 });
 
 test('another quality keeps 60 frames a second where the size the link gets has room for them', async t => {
@@ -138,4 +145,15 @@ test('another quality keeps 60 frames a second where the size the link gets has 
   await s.say({ t: 'quality', preset: 'balanced' });
   assert.ok(s.captureEdge() < 2560);
   assert.equal(s.captureFps(), 60);
+});
+
+test('an owner gone again at once doesn’t keep whole pictures from a guest', async t => {
+  const { hub, connect, since } = await rig(t);
+  const guest = connect('guest', { guest: true });
+  const owner = connect('owner', { view: null });
+  await tick();
+  owner.end('bye');
+  since();
+  hub.keyframe(guest);
+  assert.deepEqual(since().map(x => x.c), ['keyframe']);
 });

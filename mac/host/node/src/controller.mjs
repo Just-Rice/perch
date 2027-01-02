@@ -865,6 +865,8 @@ export class Controller {
       return;
     }
     if (this.active === session) {
+      clearTimeout(this.firstCaptureTimer); // (left running, it kept whole pictures from the guests who stay: keyframe)
+      this.firstCaptureTimer = null;
       this.hideLeftAt = this.now();
       if (this.guests.size || this.auth.guestInfo()) this.guestLimit = { display: session.display, window: session.window ?? null };
     }

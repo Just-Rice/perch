@@ -926,6 +926,8 @@ export class Controller {
       return;
     }
     if (this.active === session) {
+      clearTimeout(this.firstCaptureTimer); // (left running, it kept whole pictures from the guests who stay: keyframe)
+      this.firstCaptureTimer = null;
       this.hideLeftAt = this.now();
       this.staysHidden = this._curtain() && !this.hideFailed && this.store.settings.hideStay;
       if (this.staysHidden) this.log.info('hidden: the PC stays black and silent (Esc three times there shows it)');

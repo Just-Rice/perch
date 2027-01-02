@@ -862,7 +862,8 @@ export class Session {
     this._send({ t: 'renewed', n });
     this.peer.nudge?.();
     // (Over the relay, what was said in between is lost.)
-    this.sendStatus(this.transport === 'relay' && !this.guest ? this.hub.standing?.(this) : {});
+    this.saidDisplay = this.transport === 'relay' && !this.guest;
+    this.sendStatus(this.saidDisplay ? this.hub.standing?.(this) : {});
     // (Out of sight nothing is sent that could measure it: then, once it is back.)
     if (this.away) this.otherPath = true;
     const other = !this.away && this._startAgain('new path');
@@ -1038,6 +1039,9 @@ export class Session {
         this.display = msg.id;
         this.window = null; // a window chosen on the other display doesn't carry over
         this.hub.captureChanged(this);
+        // (Chosen while there was no path: the page has just been told of the one before, and took it for the one shown.)
+        if (this.saidDisplay) this.sendStatus(this.hub.standing?.(this));
+        this.saidDisplay = false;
         return;
       case 'windows': {
         // Which windows could be shown on their own. The answer comes back as {t:'windows', list}.

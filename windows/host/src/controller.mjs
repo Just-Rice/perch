@@ -1480,6 +1480,17 @@ export class Controller {
     }
     this.updateStartedAt = t;
     this.updater.clearUpdateResult?.(this.store.home);
+    this.updater.takeUpdateReady?.(this.store.home); // (one left by an update cut short)
+    // It was closed by force after half a minute, every time: no goodbye to the viewer, and what it held down stayed down.
+    clearInterval(this.readyTimer);
+    this.readyTimer = setInterval(() => {
+      if (this.updateStartedAt !== t || this.now() - t >= UPDATE_RUNNING_MS) return clearInterval(this.readyTimer);
+      if (!this.updater.takeUpdateReady?.(this.store.home)) return;
+      clearInterval(this.readyTimer);
+      log.info('updater: the new version is ready; closing Roost for it');
+      this.onQuit();
+    }, 500);
+    this.readyTimer.unref?.();
     const started = this.updater.installUpdate({ log: m => log.info(m), installDir: this.installDir });
     // The install script quits Roost and opens the new one. Should that fail, the new copy is on disk while this one
     // runs on: look a few times over the next minutes, so the Control Center and the tray can offer the restart soon,

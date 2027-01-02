@@ -123,6 +123,13 @@ function Install-Roost {
     } catch { }
   }
 
+  # The new version is unpacked and checked: Roost, which started this, closes itself when it sees %LOCALAPPDATA%\Roost\update-ready.txt
+  # (goodbye to whoever is connected, keys let go). Versions before 0.3.30 don't look for it.
+  function Write-Ready([string]$Version) {
+    if (-not $Update -or -not $env:LOCALAPPDATA) { return }
+    try { Set-Content -LiteralPath (Join-Path $env:LOCALAPPDATA 'Roost\update-ready.txt') -Value $Version -Encoding UTF8 } catch { }
+  }
+
   $work = $null
   $stage = $null
   $global:LASTEXITCODE = 0
@@ -303,13 +310,13 @@ function Install-Roost {
     # Belt and braces: make sure nothing in it is marked as downloaded, so SmartScreen leaves it alone.
     try { Get-ChildItem -LiteralPath $root -Recurse -File | Unblock-File } catch { }
 
-    # 5. Close the running Roost. With -Update, Roost started this installer and is quitting by itself, so give it
+    # 5. Close the running Roost. With -Update, Roost started this installer and quits by itself once told, so give it
     # time; otherwise there is no polite way to ask a tray app, so it is closed after a moment.
     $wasRunning = @(Get-RoostProcesses $dest).Count -gt 0
     if ($wasRunning) {
       Say 'Closing the running Roost...'
       $grace = 3
-      if ($Update) { $grace = 30 }
+      if ($Update) { $grace = 30; Write-Ready $version }
       if (-not (Wait-RoostExit $dest $grace)) {
         foreach ($p in @(Get-RoostProcesses $dest)) {
           try { Stop-Process -Id $p.Id -Force -ErrorAction Stop } catch { }

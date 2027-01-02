@@ -30,6 +30,7 @@ async function rig({ autoUpdate = false } = {}) {
   const result = { line: null, cleared: 0 };
   const updater = {
     clearUpdateResult: () => { result.cleared++; result.line = null; },
+    takeUpdateReady: () => { const r = result.ready; result.ready = false; return !!r; },
     takeUpdateResult: async () => { const l = result.line; result.line = null; return l; },
     installedVersion: async (dir) => { installDirs.push(dir); return disk.version; },
     checkForUpdate: async () => { latest.checks++; return latest.release; },
@@ -242,4 +243,21 @@ test('what the install script reports is logged once; a failure says why and let
   await r.c.takeUpdateResult();
   assert.deepEqual(logged.at(-1), ['info', 'updater: the install script says: installed 0.3.3']);
   r.done();
+});
+
+test('Roost closes itself once the install script has the new version ready, and for nothing left by an older one', async (t) => {
+  const r = await rig();
+  let quits = 0;
+  r.c.onQuit = () => { quits++; };
+  const later = ms => new Promise(f => setTimeout(f, ms));
+  try {
+    r.result.ready = true; // (an update cut short yesterday)
+    await r.c.installUpdate();
+    await later(700);
+    assert.equal(quits, 0);
+    r.result.ready = true;
+    for (let i = 0; i < 40 && !quits; i++) await later(50);
+    await later(700);
+    assert.equal(quits, 1);
+  } finally { clearInterval(r.c.readyTimer); r.done(); }
 });

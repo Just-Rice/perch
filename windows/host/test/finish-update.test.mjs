@@ -34,6 +34,7 @@ async function rig({ autoUpdate = false } = {}) {
     takeUpdateResult: async () => { const l = result.line; result.line = null; return l; },
     installedVersion: async (dir) => { installDirs.push(dir); return disk.version; },
     checkForUpdate: async () => { latest.checks++; return latest.release; },
+    checkLatest: async () => { latest.checks++; return latest.offline ? { answered: false, update: null } : { answered: true, update: latest.release }; },
     installUpdate: (opts) => { installs.push(t); installDirs.push(opts?.installDir); return { started: true }; },
   };
   const rendezvous = { connectedCount: 1, status: () => [] };
@@ -146,6 +147,23 @@ test('automatic updates: off by default, then only when idle, and once per versi
   r.advance(10 * MIN);
   assert.equal(await r.c.tick(), null, 'not again for the same version straight away');
   assert.equal(r.installs.length, 1);
+  r.done();
+});
+
+test('a check that got no answer forgets nothing, and is made again in twenty minutes', async () => {
+  const r = await rig();
+  r.latest.release = { version: '0.3.3', url: '', notes: '' };
+  await r.c.checkForUpdates();
+  r.latest.offline = true;
+  r.advance(24 * HOUR); await r.c.tick();
+  assert.deepEqual([r.latest.checks, r.c.update?.version], [2, '0.3.3'], 'still offered');
+  r.advance(19 * MIN); await r.c.tick();
+  assert.equal(r.latest.checks, 2);
+  r.latest.offline = false; r.latest.release = null;
+  r.advance(MIN); await r.c.tick();
+  assert.deepEqual([r.latest.checks, r.c.update], [3, null], 'an answer counts');
+  r.advance(HOUR); await r.c.tick();
+  assert.equal(r.latest.checks, 3);
   r.done();
 });
 

@@ -396,7 +396,7 @@ export class Controller {
       case 'curtain': {
         // Esc three times at the Mac: whoever is there has its screen and sound back, and the viewer knows.
         if (ev.lifted === true) {
-          this.hideNow = false;
+          this.hideNow = this.active ? false : null; // (with nobody connected, the setting decides next time)
           this._applyHide();
           this.log.info('hidden: shown again from the Mac itself');
           break;

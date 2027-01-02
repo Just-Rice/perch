@@ -276,11 +276,14 @@ final class CaptureSession: @unchecked Sendable {
 
     /// A new detail cap (nil: none) on the running encoder. No new encoder is needed, so no keyframe either.
     /// (Not waited for: this runs on the thread that brings the input as well, and a picture may be in the encoder.)
-    func setMaxQP(_ qp: Int?) {
+    /// `changed`: called if it is another one than now.
+    func setMaxQP(_ qp: Int?, changed: @escaping () -> Void = {}) {
         videoQueue.async { [self] in
+            guard request.maxQP != qp else { return }
             request.maxQP = qp
             qpRelaxed = false
             encoder.setMaxQP(qp)
+            changed()
         }
     }
 
@@ -784,9 +787,8 @@ public final class CaptureController: @unchecked Sendable {
     public func setMaxQP(_ qp: Int) {
         let cap: Int? = qp >= H264Encoder.noQPCap ? nil : qp
         lock.withLock { lastRequest?.maxQP = cap } // (a capture started again keeps it)
-        guard let s = lock.withLock({ current }), s.request.maxQP != cap else { return }
-        s.setMaxQP(cap)
-        log("detail cap now \(cap.map { "QP \($0)" } ?? "off") (the link)")
+        guard let s = lock.withLock({ current }) else { return }
+        s.setMaxQP(cap) { [log] in log("detail cap now \(cap.map { "QP \($0)" } ?? "off") (the link)") }
     }
 
     /// More or fewer pictures a second from the running capture, with no new encoder and no keyframe. Main thread.
@@ -882,10 +884,8 @@ public final class CaptureController: @unchecked Sendable {
             // Same picture: keep the stream running, take the new bitrate (and detail cap), and send a keyframe so
             // whoever asked can start at once.
             cur.setBitrate(kbps: request.kbps)
-            if cur.request.maxQP != request.maxQP {
-                cur.setMaxQP(request.maxQP)
-                log("detail cap now \(request.maxQP.map { "QP \($0)" } ?? "off")")
-            }
+            let cap = request.maxQP
+            cur.setMaxQP(cap) { [log] in log("detail cap now \(cap.map { "QP \($0)" } ?? "off")") }
             cur.keyframe()
             emitStarted(cur)
             return

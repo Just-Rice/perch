@@ -1425,6 +1425,13 @@ test('hide the Mac: one button, off until pressed, for this session; back after 
   // A screen that could not be blacked out is never called hidden without saying so.
   app.event({ e: 'curtain', up: false, requested: true });
   await status(again.v, h => h.on && h.failed);
+  // Esc three times while it waits for the lock, nobody connected any more: the setting decides next time.
+  again.v.send({ t: 'bye' });
+  await app.waitFor(async () => (await app.call('state')).session === null, { what: 'session over' });
+  await app.call('updateSettings', { curtain: true });
+  app.event({ e: 'curtain', up: false, lifted: true });
+  await new Promise(r => setTimeout(r, 100));
+  assert.equal((await passkey(t, ctx)).end.hide.on, true);
 });
 
 test('guest link: watch only, alongside the owner or alone; ends when stopped or when it runs out', async (t) => {

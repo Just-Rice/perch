@@ -577,6 +577,7 @@ fn run_session(rx: Receiver<Msg>, mut source: Box<dyn VideoSource>, mut enc: H26
                 tally.sent += 1;
                 dropped = false;
                 if f.keyframe {
+                    last_new = now; // (also one nobody asked for: the first of a new encoder)
                     keyframe_drops = 0;
                     // A keyframe got through: put the detail cap back.
                     if relaxed { relaxed = false; rebuild_cap(&mut enc, max_qp); }
@@ -763,7 +764,12 @@ mod tests {
         let resting = count(1.5);
         c.keyframe();
         let asked = count(1.5);
+        // Another detail cap makes a new encoder, and so a whole picture too.
+        std::thread::sleep(Duration::from_secs(3));
+        c.set_max_qp(30);
+        let capped = count(2.5);
         c.stop("requested", true);
+        assert!(capped.0 >= 7 && capped.1 >= 1, "{capped:?} in 2.5 s after another detail cap");
         assert!(resting.0 <= 2 && asked.0 >= 6 && asked.1 == 1, "{resting:?} pictures (whole ones) in 1.5 s, {asked:?} after one was asked for");
     }
 

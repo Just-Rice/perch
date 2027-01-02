@@ -2122,6 +2122,27 @@ test('a very slow link: a whole picture leaves as fast as the link is, keeps tho
   m.pacer.timer = null; m.stop();
 });
 
+test('... and one that left in a hurry is waited for no longer than that took', () => {
+  let t = 1000;
+  const asked = [], m = new MediaSender({ video: fakeSender(1), quality: 'balanced', now: () => t, onKeyframe: () => asked.push(t) });
+  m.enabled = true; m.opening = null; m.opened = true; m.waitingForKeyframe = false;
+  m.bitrate.target = 120; m.haste = 8;
+  m.pacer.now = () => t - 1e6; m.pacer.last = m.pacer.now();
+  m.pacer.send = () => {};
+  const every = globalThis.setInterval;
+  globalThis.setInterval = () => 1;
+  try {
+    m.pacer.push({ packets: Array.from({ length: 30 }, () => ({ payload: Buffer.alloc(1000) })), bytes: 30_000, keyframe: true }); // 2 s at 120 kbit/s, 0.25 at 8 times that
+    while (m.pacer.queue.length && t < 4000) { t += 5; m.pacer._tick(); }
+  } finally { globalThis.setInterval = every; }
+  assert.ok(t < 1600, `gone after ${t - 1000} ms`);
+  t = 1700;
+  assert.equal(m.askKeyframe('browser asked (PLI)', true), false, 'still on its way');
+  t = 2400;
+  assert.equal(m.askKeyframe('browser asked (PLI)', true), true, 'another one, not after 3 s');
+  m.pacer.timer = null; m.stop();
+});
+
 test('a whole picture that leaves slowly speeds up while nothing queues on the way, and not where the link is that slow', tm => {
   // 40 KB at 120 kbit/s: 2.7 s. `kbps`: what the link carries now.
   const took = kbps => {

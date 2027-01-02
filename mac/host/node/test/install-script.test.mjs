@@ -8,7 +8,7 @@ import { execFileSync, spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const SCRIPT = fileURLToPath(new URL('../../../site/install.sh', import.meta.url));
@@ -69,6 +69,8 @@ async function update(t, faulty = {}, { named = true } = {}) {
   execFileSync('/usr/bin/ditto', ['-c', '-k', '--keepParent', join(dir, 'new/Perch.app'), join(dir, 'Perch.zip')]);
   const zip = readFileSync(join(dir, 'Perch.zip'));
   writeFileSync(said, ''); writeFileSync(running, '');
+  const log = join(dir, 'home/Library/Logs/Perch/host.log'); // (never this Mac's own)
+  mkdirSync(dirname(log), { recursive: true }); writeFileSync(log, 'before\n');
   mkdirSync(bin);
   const version = `$(/usr/bin/defaults read "$APPS/Perch.app/Contents/Info" CFBundleShortVersionString 2>/dev/null || echo none)`;
   const commands = {
@@ -95,16 +97,18 @@ async function update(t, faulty = {}, { named = true } = {}) {
   const script = join(dir, 'install.sh');
   writeFileSync(script, readFileSync(SCRIPT, 'utf8').replaceAll('/Applications', join(dir, 'NotHere')));
   const code = await new Promise(resolve => {
-    const p = spawn('/bin/bash', [script, '--update', ...(named ? ['--dir', apps] : [])], { stdio: 'ignore', env: { ...process.env, PATH: `${bin}:${process.env.PATH}`, APPS: apps, OTHER: join(dir, 'Other'),
+    const p = spawn('/bin/bash', [script, '--update', ...(named ? ['--dir', apps] : [])], { stdio: 'ignore', env: { ...process.env, HOME: join(dir, 'home'), PATH: `${bin}:${process.env.PATH}`, APPS: apps, OTHER: join(dir, 'Other'),
       SAID: said, RUNNING: running, PERCH_RELEASES_API: `http://127.0.0.1:${server.address().port}/releases` } });
     p.on('close', (c, sig) => resolve(sig ?? c));
   });
+  update.logged = readFileSync(log, 'utf8').split('\n').slice(1, -1).map(l => l.replace(/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.000Z /, ''));
   return { code, said: readFileSync(said, 'utf8').trim().split('\n').filter(Boolean), left: readdirSync(apps), running: existsSync(running),
     version: execFileSync('/usr/bin/defaults', ['read', join(apps, 'Perch.app/Contents/Info'), 'CFBundleShortVersionString'], { encoding: 'utf8' }).trim() };
 }
 
 test('an update: the new Perch is beside the old one before that is closed, and nothing else is left', { skip: !onMac && 'macOS only' }, async t => {
   assert.deepEqual(await update(t), { code: 0, said: ['quit beside Perch.app Perch.app.new ', 'open 2'], left: ['Perch.app'], running: true, version: '2' });
+  assert.deepEqual(update.logged, []);
 });
 
 test('an update that fails or is stopped leaves a whole Perch, and it runs', { skip: !onMac && 'macOS only' }, async t => {
@@ -128,6 +132,7 @@ test('an update that never comes up is undone: the Perch before it is back, and 
   const back = { code: 1, said: ['quit beside Perch.app Perch.app.new ', 'open 2', 'open 1'], left: ['Perch.app'], running: true, version: '1' };
   // It quits at once.
   assert.deepEqual(await update(t, { open: `if ${v2}; then echo "open 2" >> "$SAID"; exit 0; fi` }), back);
+  assert.deepEqual(update.logged, ["[update] WARN  Perch 2.0.0 didn't start, so the one before it is back."], 'its log says so');
   // Its host can't start: another one each time it is looked at, or none.
   assert.deepEqual(await update(t, { pgrep: `case "$*" in *Helpers/node*) if ${v2}; then echo $RANDOM$RANDOM; exit 0; fi;; esac` }), back);
   assert.deepEqual(await update(t, { pgrep: `case "$*" in *Helpers/node*) if ${v2}; then exit 1; fi;; esac` }), back);

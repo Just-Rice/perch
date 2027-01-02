@@ -40,7 +40,15 @@ done
 [ "$UPDATE" = 1 ] && unset PERCH_VERSION
 
 say() { [ "$UPDATE" = 1 ] || printf '%s\n' "$*"; }
-fail() { printf 'Perch install failed: %s\n' "$*" >&2; exit 1; }
+fail() {
+  printf 'Perch install failed: %s\n' "$*" >&2
+  # An update runs unseen: with Perch closed for it, its log is the one place that can tell why it didn't happen.
+  local log="$HOME/Library/Logs/Perch/host.log"
+  if [ "$UPDATE" = 1 ] && [ "${CLOSED:-0}" = 1 ] && [ -f "$log" ]; then
+    printf '%s [update] WARN  %s\n' "$(date -u +%Y-%m-%dT%H:%M:%S.000Z)" "$*" >> "$log" || true
+  fi
+  exit 1
+}
 
 # 1. This Mac.
 [ "$(uname -s)" = "Darwin" ] || fail "Perch runs on macOS only."

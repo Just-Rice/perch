@@ -205,7 +205,7 @@ test('a full disk: what is noted along the way is kept and written later; only w
     const again = await Store.open({ home, secrets: 'file' }); // (the helper restarted meanwhile)
     assert.deepEqual([again.hostId, again.findDevice('cred1').counter], [a.hostId, 0]);
   } finally { chmodSync(home, 0o700); }
-  a.note();
+  a.flush(); // (on the way out, with room again)
   assert.equal(a.unsaved, null);
   const saved = JSON.parse(readFileSync(path, 'utf8'));
   assert.deepEqual([saved.devices[0].counter, saved.limits.passkey.fails, saved.log.at(-1).text], [5, 2, 'Signed in']);

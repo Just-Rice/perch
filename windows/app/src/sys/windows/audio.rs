@@ -417,18 +417,20 @@ impl Drop for AudioOut { fn drop(&mut self) { self.stop.store(true, Ordering::Re
 /// Plays until it is stopped. Without a chosen output it goes along when the PC's own changes (headphones plugged in, or gone).
 fn play(device: Option<&str>, rx: mpsc::Receiver<Vec<f32>>, stop: &AtomicBool, ready: &mpsc::Sender<Result<(), String>>) -> Result<(), String> {
     let mut queue = std::collections::VecDeque::new();
-    let (mut playing, mut lost) = (false, 0);
+    let (mut played, mut lost) = (false, 0);
     loop {
-        let from = std::time::Instant::now();
-        let end = play_on(device, &rx, stop, &mut queue, || { let _ = ready.send(Ok(())); playing = true; });
-        if from.elapsed() > Duration::from_secs(10) { lost = 0; } // (not one that starts and fails over and over)
+        let mut from = None;
+        let end = play_on(device, &rx, stop, &mut queue, || { let _ = ready.send(Ok(())); from = Some(std::time::Instant::now()); });
+        played |= from.is_some();
+        // (Not one that starts and fails over and over, nor one that takes long to fail.)
+        if from.is_some_and(|f| f.elapsed() > Duration::from_secs(10)) { lost = 0; }
         match end {
             Ok(Ended::Stopped) => return Ok(()),
             Ok(Ended::Moved) => info!("microphone: the PC's sound output changed, going along"),
             // The next one may take a moment to become the PC's own: five seconds at most.
             Err(e) => {
                 lost += 1;
-                if !playing || device.is_some() || lost > 25 { return Err(e); }
+                if !played || device.is_some() || lost > 25 { return Err(e); }
                 if lost == 1 { info!("microphone: its sound output went away ({e}), looking for the next"); }
                 std::thread::sleep(Duration::from_millis(200));
             }
@@ -458,6 +460,9 @@ fn play_on(device: Option<&str>, rx: &mpsc::Receiver<Vec<f32>>, stop: &AtomicBoo
         let render: IAudioRenderClient = client.GetService().map_err(|e| e.to_string())?;
         client.Start().map_err(|e| e.to_string())?;
         started();
+        // (What was said while there was no output is not said late.)
+        queue.clear();
+        while rx.try_recv().is_ok() {}
         let id = d.GetId().map(|p| pwstr(p)).unwrap_or_default();
         let mut looked = std::time::Instant::now();
         // About 60 ms of the viewer's voice is kept in hand before playing, to ride out network jitter.

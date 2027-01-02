@@ -191,8 +191,8 @@ export class Store {
     this.due ??= setTimeout(() => this.note(), SOON_MS);
     this.due.unref?.();
   }
-  // What still waits, now (main.mjs, on the way out).
-  flush() { if (this.due) this.note(); }
+  // What still waits, now (main.mjs, on the way out); and what a full disk refused: a removed device would be back at the next start.
+  flush() { if (this.due || this.unsaved) this.note(); }
 
   async saveSecrets() {
     await this.backend.write(this.secrets);
@@ -373,17 +373,19 @@ export class Store {
     if (CAN_WAIT.has(kind)) this.noteSoon(); else this.note();
   }
 
+  _drop() { clearTimeout(this.due); this.due = this.unsaved = null; }
+
   // --- start over: new id, name and keys; every paired device stops working ---
   async reset() {
     await this.backend.remove();
+    this._drop();
     rmSync(this.path, { force: true });
     await this._load();
   }
 
   async destroy() {
     await this.backend.remove();
-    clearTimeout(this.due); // (or it would be back a second later)
-    this.due = null;
+    this._drop(); // (or it would be back a second later)
     rmSync(this.path, { force: true });
   }
 }

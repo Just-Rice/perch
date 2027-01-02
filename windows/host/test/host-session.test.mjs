@@ -784,6 +784,18 @@ test('clipboard images both ways in pieces, and what is copied on the Mac comes 
   assert.equal(more, 0);
 });
 
+test('what waits to be written is written when the host goes', async (t) => {
+  const ctx = await pairedHost(t);
+  const { app } = ctx;
+  const { end } = await passkey(t, ctx);
+  assert.equal(end.t, 'ready');
+  assert.ok(!identity(app).config.log.some(l => l.text.startsWith('Signed in with a passkey')), 'not on the disk yet');
+  app.child.stdin.end(); // (as when the app quits: a signal ends it at once on Windows)
+  await app.exitPromise;
+  const log = identity(app).config.log.map(l => l.text);
+  assert.ok(log.some(l => l.startsWith('Signed in with a passkey')) && log.some(l => / disconnected \(/.test(l)), log.join('; '));
+});
+
 test('after a click, the viewer hears whether the Mac now waits for typing', async (t) => {
   const ctx = await pairedHost(t);
   const { v, end } = await passkey(t, ctx);

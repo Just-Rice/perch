@@ -562,6 +562,9 @@ fn run_session(rx: Receiver<Msg>, mut source: Box<dyn VideoSource>, mut enc: H26
 
         last_encode = now;
         let force = gate.awaiting;
+        // (A whole picture is as rough as a new one, also of a screen that stood still for long: sharpened too, or a page being read
+        // stays rough after one was asked for.)
+        if force { last_new = now; }
         let pts = clock.next(clock::now_us());
         let t = Instant::now();
         let film = enc.moving();
@@ -730,6 +733,38 @@ mod tests {
         assert!(named(from, "capture-started")[0].get("pointer").is_none(), "in the picture again");
         assert!(named(from, "pointer-at").is_empty() && named(from, "pointer-shape").is_empty(), "and no more of it");
         c.stop("requested", true);
+    }
+
+    /// One picture, and then nothing new.
+    struct Still(bool);
+    impl VideoSource for Still {
+        fn configure(&mut self, _: Option<Rect>, _: usize, _: usize) {}
+        fn next(&mut self, _: &mut I420, t: Duration) -> Result<bool, SourceError> {
+            if !std::mem::replace(&mut self.0, true) { return Ok(true); }
+            std::thread::sleep(t.min(Duration::from_millis(5)));
+            Ok(false)
+        }
+        fn name(&self) -> String { "still".into() }
+    }
+
+    #[test]
+    fn a_whole_picture_of_a_still_screen_is_sharpened_like_a_new_one() {
+        let sink = Arc::new(Collect::default());
+        let mut c = controller(sink.clone());
+        c.sources = Arc::new(|_, _| Ok(Box::new(Still(false)) as Box<dyn VideoSource>));
+        c.capture(CaptureRequest { max_edge: 320, fps: 30, kbps: 2000, ..Default::default() });
+        let count = |secs: f64| {
+            sink.frames.lock().unwrap().clear();
+            std::thread::sleep(Duration::from_secs_f64(secs));
+            let f = sink.frames.lock().unwrap();
+            (f.len(), f.iter().filter(|f| f.0).count())
+        };
+        std::thread::sleep(Duration::from_secs(3));
+        let resting = count(1.5);
+        c.keyframe();
+        let asked = count(1.5);
+        c.stop("requested", true);
+        assert!(resting.0 <= 2 && asked.0 >= 6 && asked.1 == 1, "{resting:?} pictures (whole ones) in 1.5 s, {asked:?} after one was asked for");
     }
 
     /// A source that notes what it was told to show; the first one made is interrupted once, or is second best.

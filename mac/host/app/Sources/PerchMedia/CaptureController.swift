@@ -123,6 +123,8 @@ final class CaptureSession: @unchecked Sendable {
 
     /// Tests: changes to the made-up capture go unanswered, as ScreenCaptureKit's sometimes do (Answered.swift).
     static var pretendChangesHang = false
+    /// Tests: the made-up screen stands still after its first picture.
+    static var pretendStill = false
 
     private let videoQueue: DispatchQueue
     private let audioQueue: DispatchQueue
@@ -492,6 +494,9 @@ final class CaptureSession: @unchecked Sendable {
     private func encode(_ pb: CVPixelBuffer, pts: UInt64, floor: Int? = nil) {
         lastEncode = hostMicros()
         let key = gate.isAwaiting
+        // (A whole picture is as rough as a new one, also of a screen that stood still for long: asked for by a phone back from
+        // another app, or after a loss, the page being read stayed at 30 dB for 8 s and more. Sharpened too, 41 dB after 0.8 s.)
+        if key { lastNewPicture = lastEncode }
         let floor = key ? NewPage.keyframeFloor(pixels: width * height, kbps: linkKbps) : floor
         if let floor, floor <= request.maxQP ?? H264Encoder.noQPCap {
             coarseFirst = encoder.setMinQP(floor) == noErr
@@ -539,6 +544,7 @@ final class CaptureSession: @unchecked Sendable {
             // latency.bench.mjs, December 2026). After a stall (the Mac slept), jump ahead instead.
             let due = Int((now &- start) * UInt64(fps) / 1_000_000)
             let index = due - lastIndex > 2 ? due : lastIndex + 1
+            if Self.pretendStill, lastIndex >= 0 { return }
             guard let pb = pattern.makeFrame(index: index) else { return }
             lastIndex = index
             self.frameArrived(pb, pts: now)
@@ -669,6 +675,9 @@ public final class CaptureController: @unchecked Sendable {
         CaptureSession.pretendChangesHang = on
         ScreenCapturer.changesHang = false
     }
+
+    /// Tests only: the made-up screen stands still.
+    public static func pretendStillScreen(_ on: Bool) { CaptureSession.pretendStill = on }
 
     /// The display being captured, if any (input coordinates map onto it).
     public var displayID: UInt32? { lock.withLock { current?.display.id } }

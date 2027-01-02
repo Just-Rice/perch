@@ -77,18 +77,28 @@ impl<C: Control> Speakers<C> {
         for (id, c) in wanted {
             // One seen before may have been unplugged and back: the new control is the one that works.
             if let Some(d) = self.down.iter_mut().find(|d| d.0 == id) { d.1 = c; continue; }
-            let now = c.get().unwrap_or(1.0);
+            let Some(now) = c.get() else { continue }; // (going just now: the next look tells)
             let note = note.get_or_insert_with(|| read(file));
             let was = note.get(&id).and_then(|n| n.back(now)).unwrap_or(now);
             self.down.push((id, c, was));
         }
         // Written down before it's done: Windows keeps the volume, so a PC switched off now would stay silent for good.
-        if changed || note.is_some() {
-            let mut note = note.unwrap_or_else(|| read(file));
+        let write = changed || note.is_some();
+        let before = if write { note.unwrap_or_else(|| read(file)) } else { Note::new() };
+        let mut note = before.clone();
+        if write {
             for (id, _, was) in &self.down { note.insert(id.clone(), Noted { was: *was, set: Some(was * level) }); }
             save(file, &note);
         }
-        for (_, c, was) in &self.down { c.set(was * level); }
+        // And what came of it: an output has steps of its own, and one that is gone stays at what it was set to before.
+        let mut other = false;
+        for (id, c, was) in &self.down {
+            let (to, done) = (was * level, c.set(was * level));
+            if !write { continue; }
+            let real = if done { c.get().filter(|at| (at - to).abs() > 0.001).map(|at| Noted { was: *was, set: Some(at) }) } else { before.get(id).copied() };
+            if let Some(n) = real { note.insert(id.clone(), n); other = true; }
+        }
+        if other { save(file, &note); }
     }
 
     /// Outputs left turned down that are there (again): by a Roost that had no time to put them back, or gone when it did. Cheap
@@ -118,11 +128,11 @@ mod tests {
     /// A PC's outputs: the level of each, whether it is there (a control from before it went works no more), the first one there
     /// is the default.
     #[derive(Default)]
-    struct Pc { outs: Vec<(&'static str, f32, bool, u32)> }
+    struct Pc { outs: Vec<(&'static str, f32, bool, u32)>, step: f32 }
     struct Knob { pc: Rc<RefCell<Pc>>, i: usize, since: u32 }
     impl Control for Knob {
         fn get(&self) -> Option<f32> { let p = self.pc.borrow(); let o = p.outs[self.i]; (o.2 && o.3 == self.since).then_some(o.1) }
-        fn set(&self, to: f32) -> bool { let mut p = self.pc.borrow_mut(); let o = &mut p.outs[self.i]; if !o.2 || o.3 != self.since { return false; } o.1 = to; true }
+        fn set(&self, to: f32) -> bool { let mut p = self.pc.borrow_mut(); let step = p.step; let o = &mut p.outs[self.i]; if !o.2 || o.3 != self.since { return false; } o.1 = if step > 0.0 { (to / step).round() * step } else { to }; true }
     }
 
     struct Test { pc: Rc<RefCell<Pc>>, s: Speakers<Knob>, file: PathBuf }
@@ -130,7 +140,7 @@ mod tests {
         fn new(name: &str) -> Self {
             let file = std::env::temp_dir().join(format!("roost-levels-{}-{name}.json", std::process::id()));
             let _ = std::fs::remove_file(&file);
-            Self { pc: Rc::new(RefCell::new(Pc { outs: vec![("headphones", 0.8, true, 0), ("speakers", 0.5, true, 0)] })), s: Speakers::new(), file }
+            Self { pc: Rc::new(RefCell::new(Pc { outs: vec![("headphones", 0.8, true, 0), ("speakers", 0.5, true, 0)], step: 0.0 })), s: Speakers::new(), file }
         }
         fn outputs(pc: &Rc<RefCell<Pc>>) -> impl Fn(bool) -> Vec<(String, Knob)> + '_ {
             |one| pc.borrow().outs.iter().enumerate().filter(|(_, o)| o.2).take(if one { 1 } else { 9 })
@@ -176,6 +186,36 @@ mod tests {
             t().turn(level).off().turn(1.0).on().by_hand(0.3).look().end(0.3);
             t().turn(level).power_cut().by_hand(0.7).look().end(0.7);
         }
+    }
+
+    /// Outputs with any steps, even of 1/16; what fails is said with the order it fails in.
+    #[test]
+    fn nor_does_any_other_order_leave_one_quieter() {
+        let mut seed = 88172645463325252u64;
+        let mut rnd = move |n: usize| { seed ^= seed << 13; seed ^= seed >> 7; seed ^= seed << 17; (seed >> 11) as usize % n };
+        for round in 0..3000 {
+            let mut t = Test::new("d");
+            t.pc.borrow_mut().step = [0.0, 0.01, 0.0625][round % 3];
+            t.by_hand(0.8125);
+            let orders: Vec<usize> = (0..2 + rnd(9)).map(|_| rnd(8)).collect();
+            for o in &orders {
+                match o { 0 => t.turn(0.0), 1 => t.turn(0.5), 2 => t.turn(0.2), 3 => t.turn(1.0), 4 => t.look(), 5 => t.off(), 6 => if t.pc.borrow().outs[0].2 { &mut t } else { t.on() }, _ => t.power_cut().look() };
+            }
+            t.turn(1.0);
+            if !t.pc.borrow().outs[0].2 { t.on(); }
+            t.look().look();
+            let (a, b) = t.at();
+            assert!((a - 0.8125).abs() < 0.006 && (b - 0.5).abs() < 0.006 && !t.file.exists(), "{orders:?}, round {round}: {a} and {b}");
+        }
+    }
+
+    /// Its control already says nothing when it is first looked at: not taken for full volume.
+    #[test]
+    fn an_output_going_just_then_is_not_put_back_to_full() {
+        let mut t = Test::new("e");
+        let pc = t.pc.clone();
+        t.s.turn(0.0, |_| vec![("headphones".into(), Knob { pc: pc.clone(), i: 0, since: 9 })], &t.file);
+        t.look().turn(1.0).end(0.8);
     }
 
     #[test]

@@ -194,7 +194,7 @@ pub fn raise_window(id: u32) -> bool {
     unsafe {
         if !IsWindow(Some(h)).as_bool() { return false; }
         // (Only once it is back can it be found, to be shown.)
-        if IsIconic(h).as_bool() { let _ = ShowWindowAsync(h, SW_RESTORE); answers(|| !IsIconic(h).as_bool()); }
+        if IsIconic(h).as_bool() { let _ = ShowWindowAsync(h, SW_RESTORE); answers(|| describe(h, 0).is_some()); }
         keybd_event(VK_MENU.0 as u8, 0, Default::default(), 0);
         keybd_event(VK_MENU.0 as u8, 0, KEYEVENTF_KEYUP, 0);
         SetForegroundWindow(h).as_bool()

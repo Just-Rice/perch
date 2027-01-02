@@ -289,13 +289,14 @@ test('a picture that fills a phone held sideways: two fingers slide it to its ed
 // --- touchpad mode: a finger moves the computer's pointer ---
 
 // One finger, `px` to the right in `ms`, starting and ending slowly, a report every 16 ms; first `held` ms at rest, rolling a little as it lands.
-function slow(px, ms, held = 0) {
+const gently = s => s * s * (3 - 2 * s), asHandsDo = s => s * s * s * (10 - 15 * s + 6 * s * s); // (the smoothest way there)
+function slow(px, ms, held = 0, path = gently) {
   const g = new TouchGestures(), out = [...g.down(1, 100, 100, 0)], at = 1000;
   if (held) out.push(...g.move(1, 103, 102, 40), ...g.move(1, 104, 101, held));
   for (let t = 16; t <= ms; t += 16) {
     if (g.nextTimer() !== null && g.nextTimer() <= held + t) out.push(...g.tick(g.nextTimer()));
     const s = t / ms;
-    out.push(...g.move(1, 100 + px * s * s * (3 - 2 * s), 100, held + t));
+    out.push(...g.move(1, 100 + px * path(s), 100, held + t));
   }
   out.push(...g.up(1, 100 + px, 100, held + ms + at));
   return [...new Set(out.map(a => a.a + (a.b ?? '')))].join(' ');
@@ -303,7 +304,8 @@ function slow(px, ms, held = 0) {
 
 test('a finger that starts slowly moves the pointer: it neither drags nor right-clicks', () => {
   for (const [px, ms] of [[20, 400], [30, 800], [60, 900], [100, 1000], [150, 1500], [300, 2000], [60, 1400]]) assert.equal(slow(px, ms), 'move', `${px} px in ${ms} ms`);
-  for (const held of [280, 350, 500]) assert.equal(slow(120, 400, held), 'down0 drag up0', `held ${held} ms first`);
+  for (const [px, ms] of [[30, 800], [40, 900], [60, 1200], [100, 1300], [150, 1500]]) assert.equal(slow(px, ms, 0, asHandsDo), 'move', `${px} px in ${ms} ms, smoothly`);
+  for (const path of [gently, asHandsDo]) for (const held of [260, 280, 350, 500]) assert.equal(slow(120, 400, held, path), 'down0 drag up0', `held ${held} ms first`);
 });
 
 // A phone held sideways (844 x 390) in touchpad mode, the picture 1280 x 832 filling it (548.6 tall) or zoomed.
@@ -382,4 +384,26 @@ test('a flick that slid the picture to its edge and went on scrolling glides; on
     assert.equal(s.sent.length > n, glides, `${far} px, the edge after 79`);
     s.p.detach();
   }
+});
+
+test('the computer\'s late word on places the pointer passed does not move the picture back', async t => {
+  const { OwnPointer } = await import('../../site/js/viewer/ownpointer.js');
+  let now = 0;
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const s = await phone({ last: { x: 0.5, y: 0.1 }, pan: { x: 0.5, y: 0 } }), came = [];
+  const own = new OwnPointer({ parent: {}, picture: () => ({}), ping: () => 60, now: () => now, onPlace: q => s.p.placed(q) });
+  s.p.onMoved = m => { own.moved(m.x, m.y); came.push([now + 400, { t: 'curat', x: m.x, y: m.y }]); }; // (a round trip of 400 ms, not of 60)
+  for (let i = 0; i < 12; i++) { s.p._scrollTouch(0, 12, { x: 400, y: 200 }); now += 16; t.mock.timers.tick(16); }
+  const pan = s.pan.y;
+  for (let i = 0; i < 100; i++) {
+    while (came.length && came[0][0] <= now) own.message(came.shift()[1]);
+    now += 16; t.mock.timers.tick(16);
+    assert.equal(s.pan.y, pan, `${i * 16} ms after the slide`);
+  }
+  own.message({ t: 'curat', x: 1.4, y: -0.3 });
+  assert.equal(s.pan.y, pan, 'on another display: the picture stays');
+  now += 2000;
+  own.message({ t: 'curat', x: 0.5, y: 0.1 });
+  assert.ok(s.seen(), 'moved at the computer: shown at once');
+  s.p.detach();
 });

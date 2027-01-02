@@ -20,7 +20,9 @@ export const TOUCH = Object.freeze({
   DOUBLE_MS: 350,      // longest gap between the taps of a double tap
   DRAG_HOLD_MS: 250,   // hold at least this long before moving to drag rather than just move the pointer
   STILL_PX: 3,         // that hold is at rest: moved less than this for STILL_MS. A finger that starts slowly isn't holding
-  STILL_MS: 200,
+  STILL_MS: 300,
+  SET_OFF_MS: 200,     // ... or for this long, and then off at once: 10 px in less than SET_OFF of that time. However slowly a
+  SET_OFF: 0.4,        // finger gathers speed from nothing, those take it half as long again as its first 3 px, or more
   LONG_PRESS_MS: 550,  // hold this long without moving for a right click
   TWO_TAP_MS: 300,     // two fingers down and up within this is a two-finger tap
   PINCH_PX: 24,        // fingers this much closer or further apart (and more than they moved together) is a pinch
@@ -102,12 +104,13 @@ export class TouchGestures {
       // (Its longest rest so far. By the time alone that 10 px took, moving the pointer slowly to something small, 30 px in
       // 0.8 s, pressed the button and dragged.)
       if (g.mode === 'pending' && dist(x, y, g.rx, g.ry) > this.o.STILL_PX) {
-        g.rest = Math.max(g.rest, t - g.rt);
+        if (t - g.rt > g.rest) Object.assign(g, { rest: t - g.rt, restAt: t });
         Object.assign(g, { rx: x, ry: y, rt: t });
       }
       if (g.mode === 'pending' && dist(x, y, g.sx, g.sy) > this.o.SLOP_PX) {
         this.timerAt = null;
-        if (t - g.st < this.o.DRAG_HOLD_MS || g.rest < this.o.STILL_MS) {
+        const held = g.rest >= this.o.STILL_MS || (g.rest >= this.o.SET_OFF_MS && t - g.restAt < g.rest * this.o.SET_OFF);
+        if (t - g.st < this.o.DRAG_HOLD_MS || !held) {
           g.mode = 'hover';
         } else {
           g.mode = 'drag';

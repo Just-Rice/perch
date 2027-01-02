@@ -184,7 +184,8 @@ export class PointerInput {
   // The computer moved its pointer itself.
   placed(p) {
     this.last = { x: p.x, y: p.y };
-    if (this.gestures.state === 'idle' && !this.gliding) this.showPointer();
+    // (Outside 0..1 it is on another display, or beside the one window shown.)
+    if (this.gestures.state === 'idle' && !this.gliding && p.x >= 0 && p.x <= 1 && p.y >= 0 && p.y <= 1) this.showPointer();
   }
 
   detach() {

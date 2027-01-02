@@ -275,8 +275,9 @@ final class CaptureSession: @unchecked Sendable {
     }
 
     /// A new detail cap (nil: none) on the running encoder. No new encoder is needed, so no keyframe either.
+    /// (Not waited for: this runs on the thread that brings the input as well, and a picture may be in the encoder.)
     func setMaxQP(_ qp: Int?) {
-        videoQueue.sync {
+        videoQueue.async { [self] in
             request.maxQP = qp
             qpRelaxed = false
             encoder.setMaxQP(qp)

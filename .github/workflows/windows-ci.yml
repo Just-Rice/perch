@@ -312,7 +312,13 @@ jobs:
           $after | Stop-Process -Force
           Start-Sleep -Seconds 2
           # What such a failure left before 0.3.30, half a Roost, is repaired by the next install (the one below).
-          Remove-Item (Join-Path $dir 'roost.exe'), (Join-Path $dir 'install.ps1')
+          New-Item -ItemType Directory ($dir + '.old') | Out-Null
+          Move-Item (Join-Path $dir 'roost.exe'), (Join-Path $dir 'install.ps1') ($dir + '.old')
+          # (But a folder that only looks like one is left alone.)
+          $other = Join-Path $env:RUNNER_TEMP 'SomebodyElses'
+          New-Item -ItemType Directory (Join-Path $other 'node') | Out-Null
+          & powershell -NoProfile -ExecutionPolicy Bypass -File $script -NoStart -Dir $other
+          if (-not (Test-Path (Join-Path $other 'node')) -or (Test-Path (Join-Path $other 'roost.exe'))) { throw 'took the folder of something else' }
           Remove-Item $result, (Join-Path $env:LOCALAPPDATA 'Roost\update-ready.txt') -ErrorAction SilentlyContinue
           Remove-Item Env:ROOST_TEST
 
@@ -323,6 +329,7 @@ jobs:
           $said = (Get-Content $result -Raw).Trim()
           "update-result.txt: $said"
           if ($said -ne "installed $latest") { throw "update-result.txt says '$said'" }
+          if (Test-Path ($dir + '.old')) { throw 'the old copy was left behind' }
           if (Test-Path ($dir + '.new')) { throw 'the unpacked copy was left behind' }
           'an update during another install stopped; the next one installed'
           exit 0

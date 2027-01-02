@@ -247,7 +247,7 @@ export class Store {
     // (Or its codes would work until the next start, and then only the old ones.)
     try { await this.saveSecrets(); } catch (e) { this.secrets.totpSecret = before; throw e; }
     this.config.totp = { set: !!bytes, lastStep: -1, setAt: bytes ? new Date().toISOString() : null };
-    this.save();
+    this.note(); // (the secret is in use now: saying that it failed, the owner would keep the old entry, and be locked out)
   }
   markTotpUsed(step) {
     this.config.totp.lastStep = Math.max(this.config.totp.lastStep ?? -1, step);

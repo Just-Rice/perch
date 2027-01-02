@@ -302,14 +302,18 @@ function Install-Roost {
     $parent = Split-Path -Parent $dest
     if (-not $parent) { Fail "$dest is a whole drive. Choose a folder for Roost instead." }
     # Never throw away a folder that holds something else: -Dir must name a new, empty or earlier Roost folder.
-    # (What a failed update of a version before 0.3.30 left has no roost.exe but only Roost's own files: that is repaired.)
-    if ((Test-Path -LiteralPath $dest) -and -not (Test-Path -LiteralPath (Join-Path $dest 'roost.exe')) -and
-        @(Get-ChildItem -LiteralPath $dest -Force | Where-Object { $RoostFiles -notcontains $_.Name }).Count -gt 0) {
-      Fail "$dest already has other files in it. Choose an empty folder for Roost."
+    # What a failed update of a version before 0.3.30 left is repaired: only Roost's own files, and its roost.exe in the .old folder
+    # beside it (or this is Roost's usual folder).
+    $old = $dest + '.old'
+    $half = (Test-Path -LiteralPath $dest) -and -not (Test-Path -LiteralPath (Join-Path $dest 'roost.exe'))
+    if ($half -and @(Get-ChildItem -LiteralPath $dest -Force).Count -gt 0) {
+      $strange = @(Get-ChildItem -LiteralPath $dest -Force | Where-Object { $RoostFiles -notcontains $_.Name }).Count -gt 0
+      if ($strange -or ($Dir -and -not (Test-Path -LiteralPath (Join-Path $old 'roost.exe')))) {
+        Fail "$dest already has other files in it. Choose an empty folder for Roost."
+      }
     }
     New-Item -ItemType Directory -Path $parent -Force | Out-Null
     $stage = $dest + '.new'
-    $old = $dest + '.old'
     # An install cut short between its two renames: the old Roost is put back first.
     if (-not (Test-Path -LiteralPath $dest) -and (Test-Path -LiteralPath (Join-Path $old 'roost.exe'))) { Rename-Folder $old $dest }
     if (Test-Path -LiteralPath $stage) { Remove-Item -LiteralPath $stage -Recurse -Force }
@@ -357,8 +361,11 @@ function Install-Roost {
     }
 
     # Swap: the old copy steps aside, the new one moves in, and the old one goes back if that fails.
-    if (Test-Path -LiteralPath $old) { Remove-Item -LiteralPath $old -Recurse -Force -ErrorAction SilentlyContinue }
-    if (Test-Path -LiteralPath $old) { Fail "couldn't remove $old, left from an earlier install. Delete it, then try again." }
+    # (Of half a Roost the .old folder can be the whole one: that stays until the new one is in.)
+    $gone = $old
+    if ($half) { $gone = $dest }
+    if (Test-Path -LiteralPath $gone) { Remove-Item -LiteralPath $gone -Recurse -Force -ErrorAction SilentlyContinue }
+    if (Test-Path -LiteralPath $gone) { Fail "couldn't remove $gone, left from an earlier install. Delete it, then try again." }
     if (Test-Path -LiteralPath $dest) {
       try { Rename-Folder $dest $old } catch {
         Remove-Item -LiteralPath $stage -Recurse -Force -ErrorAction SilentlyContinue

@@ -196,6 +196,12 @@ test('a full disk: what is noted along the way is kept and written later; only w
     assert.throws(() => a.addDevice({ id: 'cred2', publicKey: 'pk', counter: 0, label: 'Phone' }), /EACCES/);
     await assert.rejects(a.setTotpSecret(new Uint8Array(20)), /EACCES/);
     assert.deepEqual([a.devices.map(d => d.id), a.totpSecret], [['cred1'], null]);
+    // (Its secret is written in another place, and that can still work.)
+    const write = a.backend.write;
+    a.backend.write = async () => {};
+    await a.setTotpSecret(new Uint8Array(20));
+    a.backend.write = write;
+    assert.deepEqual([a.totpSecret.length, a.config.totp.set], [20, true]);
     const again = await Store.open({ home, secrets: 'file' }); // (the helper restarted meanwhile)
     assert.deepEqual([again.hostId, again.findDevice('cred1').counter], [a.hostId, 0]);
   } finally { chmodSync(home, 0o700); }

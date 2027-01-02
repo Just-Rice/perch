@@ -365,6 +365,17 @@ test('phone: the window changes under a finger, and nothing stays down; modifier
   assert.deepEqual(keysIn(await messages(page, n)), ['KeyW↓', 'KeyW↑']);
   await page.touch('touchEnd', []);
 
+  // The same, told only by the layer's own size (no resize event of the window).
+  n = await count(page);
+  await page.touch('touchStart', [{ id: 1, x: stick.x, y: stick.y - stick.r * 0.7 }]);
+  await sleep(40);
+  await page.eval(`(() => { const l = document.getElementById('padLayer'), r = l.getBoundingClientRect(); l.style.cssText += ';right:auto;bottom:auto;width:' + r.height * .8 + 'px;height:' + r.height + 'px'; })()`);
+  await page.waitFor(`window.__perch.viewer.pad.wide === false`, { what: 'the new shape noticed' });
+  assert.deepEqual(keysIn(await messages(page, n)), ['KeyW↓', 'KeyW↑'], 'let go');
+  await page.touch('touchEnd', []);
+  await page.eval(`(() => { const l = document.getElementById('padLayer'); for (const p of ['right', 'bottom', 'width', 'height']) l.style.removeProperty(p); })()`);
+  await page.waitFor(`window.__perch.viewer.pad.wide === true`, { what: 'as before' });
+
   // Run holds Shift: the button for Shift+1 leaves it down, and what the keys bar presses goes with it.
   n = await count(page);
   await tap('Run');

@@ -129,6 +129,7 @@ export class KeyboardInput {
       // (AltGr itself went out as Alt, on Windows with a Ctrl before it, which may be ⌘ by now: not held while the text is typed.)
       for (const [c, k] of [...this.held.held]) if (/^(Alt|Control|Meta)/.test(c)) for (const m of this.held.handle({ t: 'k', c, k, d: false, m: 0 })) this._typed(m);
       this._typed({ t: 'txt', s: special });
+      if (this.sticky) this._setSticky(0); // (latched for one key, and this was it)
       return;
     }
     const msg = keyMessage(e, { map, held: this.down });
@@ -156,7 +157,7 @@ export class KeyboardInput {
     e.stopPropagation();
     this.onActivity(e);
     if (this.sticky && msg.d && !isModifier(msg.c)) {
-      for (const m of pressMessages(msg.c, msg.k, msg.m | this.sticky)) this._typed(m);
+      for (const m of pressMessages(msg.c, msg.k, msg.m | this.sticky, this.modsHeld())) this._typed(m);
       this._setSticky(0);
       return;
     }

@@ -129,6 +129,7 @@ export class KeyboardInput {
       // (AltGr itself went out as Alt, on Windows with a Ctrl before it, which may be ⌘ by now: not held while the text is typed.)
       for (const [c, k] of [...this.held.held]) if (/^(Alt|Control|Meta)/.test(c)) for (const m of this.held.handle({ t: 'k', c, k, d: false, m: 0 })) this._typed(m);
       this._typed({ t: 'txt', s: special });
+      if (this.sticky) this._setSticky(0); // (latched for one key, and this was it)
       return;
     }
     const msg = keyMessage(e, { swapCtrlCmd: this.swapCtrlCmd() });

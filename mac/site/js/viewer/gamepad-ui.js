@@ -127,9 +127,8 @@ export class GamePad {
   // Another size of window. Drawn anew, a control under a finger would be out of the page when the finger lifts, and what it
   // held stayed down on the computer: while playing, the controls stay and only their names are fitted. The phone turned under
   // a finger: everything is somewhere else now, so the finger counts as lifted.
-  _resized() {
+  _resized(was = this.wide) {
     if (this.editing) return this.render();
-    const was = this.wide;
     this._unit();
     if (was !== undefined && was !== this.wide) this._liftAll();
     for (const c of this.current?.controls ?? []) this._el(c.id)?.style.setProperty('--fs', this._nameSize(c));
@@ -219,9 +218,9 @@ export class GamePad {
       // The first measure may come before the viewer is laid out; names are sized to the controls, so draw again.
       this.ro = new ResizeObserver(() => {
         if (!this.shown || this.drag) return;
-        const was = this.unit;
+        const { unit, wide } = this;
         this._unit();
-        if (Math.abs(was - this.unit) > 1) this._resized();
+        if (Math.abs(unit - this.unit) > 1 || wide !== this.wide) this._resized(wide);
       });
       this.ro.observe(L);
     }
@@ -320,7 +319,7 @@ export class GamePad {
     const { down, up } = keyChanges(f.held, now);
     for (const k of up) this._key({ k }, false);
     for (const k of down) this._key({ k }, true);
-    f.held = now;
+    f.held = [...new Set(now)]; // (one key for two directions is let go once)
   }
 
   // Mouse sticks move the mouse a little every screen refresh, for as long as they lean: by the time gone by, as an iPhone saving

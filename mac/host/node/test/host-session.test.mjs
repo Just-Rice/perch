@@ -2004,11 +2004,12 @@ test('a relay path renewed again and again starts as fast as the first time', as
   s.media.bitrate._set(QUALITY.balanced.kbps * 0.9);
   for (let i = 0; i < 12; i++) { now += 15000; s.pathless = true; await s._onControlOpen(); starts.push(s.media.bitrate.target); }
   assert.ok(Math.min(...starts) >= starts[0], `${first}: ${starts}`);
-  // One that ran out is remembered as it is, lower than before.
-  s.media.bitrate = { room: 1000, target: 900 };
-  s.pathless = true;
-  await s._onControlOpen();
-  assert.ok(s.media.bitrate.target <= 1000, String(s.media.bitrate.target));
+  const after = async was => { s.media.bitrate = was; s.pathless = true; await s._onControlOpen(); return s.media.bitrate.target; };
+  assert.ok(await after({ room: 1000, target: 900 }) <= 1000, 'ran out: as it is, lower than before');
+  s.linkWas = 20000;
+  assert.ok(await after({ room: 0, target: 1305, lastDecrease: 5 }) <= 1305, 'cut, and where is forgotten by now: not at the speed from before the cut');
+  s.linkWas = 3300;
+  assert.equal(await after({ room: 3300, target: 14000, ceilingHinted: true }), QUALITY.balanced.kbps, 'better than it was remembered');
 });
 
 test('a signed-in viewer whose path died gets a new one, and stays signed in', async (t) => {

@@ -482,7 +482,9 @@ the Perch.app on disk is a different version from the one running, so the menu o
 about that permission for Perch, with `tccutil reset`, then asks again; answered with `permission-reset {which, ok}`),
 `audio-levels {speakers?, stream?}` (sound levels mid-session, as in `capture`; the first time speakers go below 1
 the app starts its sound tap, which then runs until capture stops), `relaunch {}` (Perch quits and opens again once the old process has gone; neither of these two runs in test runs),
-`open-url {url}`, `login-item {on}`, `keep-awake {on}`, `uninstall {}`, `quit {}`.
+`open-url {url}`, `login-item {on}`, `keep-awake {on}`, `text-focus {on}` (whether the app looks after each click if something waits for
+typing and sends `text-focus`; on until told otherwise, off for a viewer whose `view` says `focus: false`: it has a keyboard and
+has no use for the answer, and the first look makes a browser do its work for screen readers from then on), `uninstall {}`, `quit {}`.
 
 `state` is one of `starting | ready | needs-setup | offline | paused | connected | error`.
 

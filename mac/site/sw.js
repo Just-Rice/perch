@@ -14,7 +14,7 @@
 // 10-minute cache has run out, which for a page opened now and then it nearly always has (December 2026).
 const PAGES = {
   'connect.html': {
-    'version': '47026853986b7a04',
+    'version': '7d57dc250c34bd0a',
     'files': {
       'img/icon.svg': '14b1bcdbe68fe0be',
       'app.webmanifest': '5d92efbadc48abbe',
@@ -64,7 +64,7 @@ const PAGES = {
       'css/platform.css': 'a81024046cd583f3',
       'css/gamepad.css': '4c0570b5842be13c',
       'js/platform.js': 'c97f57c3ca7f4796',
-      'js/viewer/viewer.js': '0160c85df1a28495',
+      'js/viewer/viewer.js': '8edc2d89f8d9c3ab',
       'js/viewer/pointer.js': '1c0e41c53401c8d1',
       'js/viewer/keyboard.js': 'cb0e28499d7adbec',
       'js/viewer/banners.js': '42f614e439e7d757',
@@ -91,7 +91,7 @@ const PAGES = {
     }
   },
   'windows/connect.html': {
-    'version': 'c8ce93dcbfdea290',
+    'version': 'c76de5074a1a9a9b',
     'files': {
       'windows/img/icon.svg': '4b5e1119b2797e1a',
       'windows/app.webmanifest': '8d76459d144faf50',
@@ -139,7 +139,7 @@ const PAGES = {
       'windows/css/viewer.css': '4ffb197a0cccc5c6',
       'windows/css/platform.css': 'a81024046cd583f3',
       'windows/js/platform.js': 'c97f57c3ca7f4796',
-      'windows/js/viewer/viewer.js': 'd8898475817401f2',
+      'windows/js/viewer/viewer.js': '42b068c68dd441fb',
       'windows/js/viewer/pointer.js': 'bff2c36803f4854c',
       'windows/js/viewer/keyboard.js': 'cab93b23f57b29be',
       'windows/js/viewer/banners.js': 'df730be026f13468',

@@ -795,6 +795,21 @@ test('after a click, the viewer hears whether the Mac now waits for typing', asy
   v.sendInput({ t: 'b', b: 0, d: true, x: 0.3, y: 0.8, n: 1 });
   v.sendInput({ t: 'b', b: 0, d: false, x: 0.3, y: 0.8, n: 1 });
   assert.equal((await v.next(['textfocus'])).editable, false);
+  // A viewer that doesn't use the answer says so, and nothing is asked from then on; until it does again.
+  const click = () => { v.sendInput({ t: 'b', b: 0, d: true, x: 0.3, y: 0.2, n: 1 }); v.sendInput({ t: 'b', b: 0, d: false, x: 0.3, y: 0.2, n: 1 }); };
+  const told = () => ctx.app.commands.filter(c => c.c === 'text-focus').map(c => c.on);
+  assert.deepEqual(told(), [], 'an older page: asked, as always');
+  v.send({ t: 'view', edge: 1280, focus: false });
+  await sleep(150);
+  assert.deepEqual(told(), [false]);
+  click();
+  assert.equal(await v.next(['textfocus'], 400).then(() => true, () => false), false);
+  v.send({ t: 'view', edge: 1290, focus: false });
+  v.send({ t: 'view', edge: 1290, focus: true });
+  await sleep(150);
+  assert.deepEqual(told(), [false, true]);
+  click();
+  assert.equal((await v.next(['textfocus'])).editable, true);
 });
 
 test('a viewer that draws the pointer itself gets a picture without it, and its shape and place; others get neither', async (t) => {

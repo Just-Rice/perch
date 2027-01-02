@@ -625,6 +625,7 @@ export class Connection {
 
   _sendAck() {
     if (this.closed || this.ackPts == null) return;
+    if (!this.relayPeer) { this.ackPts = null; return; } // (a picture from the old room, opened late: see _leaveRelay)
     this.lastAck = performance.now();
     // (How long the newest frame waited for this ack: not part of the round trip the Mac works out.)
     try { this.relayCipher.send(RELAY_T.ACK, ackPayload(this.ackPts, this.lastAck - this.ackAt)); } catch { /* closing */ }
@@ -1080,7 +1081,8 @@ export class Connection {
     said.set(msg.t, { msg, at: performance.now() });
   }
   _sayAgain(since) {
-    for (const s of [...this._said?.values() ?? []]) if (s.at >= since) this._sendOn(CONTROL_CHANNEL, s.msg);
+    // (In sight or not, and the size, in any case: on a fading network a late word of the computer's can come after one of these was lost.)
+    for (const s of [...this._said?.values() ?? []]) if (s.at >= since || s.msg.t === 'away' || s.msg.t === 'view') this._sendOn(CONTROL_CHANNEL, s.msg);
   }
   _releaseAgain(since) {
     const kept = [...this._releases?.values() ?? []].filter(r => r.at >= since);

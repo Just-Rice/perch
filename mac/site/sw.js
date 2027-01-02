@@ -14,7 +14,7 @@
 // 10-minute cache has run out, which for a page opened now and then it nearly always has (December 2026).
 const PAGES = {
   'connect.html': {
-    'version': '9f1707b01e012dfa',
+    'version': '884cd828f81f6ddf',
     'files': {
       'img/icon.svg': '14b1bcdbe68fe0be',
       'app.webmanifest': '5d92efbadc48abbe',
@@ -23,13 +23,13 @@ const PAGES = {
       'img/touch-v5-152.png': '217991f253ad4310',
       'img/touch-v5-120.png': '90b5318f37b8dae4',
       'js/connect.js': 'e2f485bdc26556f6',
-      'js/ui/app.js': 'e653e4719e079b60',
+      'js/ui/app.js': '69466d1536ae091f',
       'js/ui/env.js': '37da3d0532bac448',
       'js/ui/macs.js': '5ff595a68454730b',
       'js/ui/prefs.js': 'ccc5779a07b4d28e',
       'js/ui/device.js': 'a12f18f9118a8f74',
       'js/ui/pairlink.js': '088cb3159ff28633',
-      'js/ui/connection.js': 'dcfd6e647a8de17a',
+      'js/ui/connection.js': '31ff9de69a978aff',
       'js/ui/nearby.js': '5fe2dd63d3a473e1',
       'js/ui/signin.js': 'd261890e759e8f93',
       'js/ui/screens.js': '72df2b93f63866f8',
@@ -91,19 +91,19 @@ const PAGES = {
     }
   },
   'windows/connect.html': {
-    'version': 'b3223eb077982ba6',
+    'version': 'e47feab28209a20c',
     'files': {
       'windows/img/icon.svg': '4b5e1119b2797e1a',
       'windows/app.webmanifest': '8d76459d144faf50',
       'windows/img/apple-touch-icon.png': '0b462695cbc92f58',
       'windows/js/connect.js': '2517c529398aedbf',
-      'windows/js/ui/app.js': 'a92b57e26852a6bb',
+      'windows/js/ui/app.js': '743a36b6e1fa450f',
       'windows/js/ui/env.js': 'e7a45207aba6d25e',
       'windows/js/ui/macs.js': '3ab1ed88509ae0f0',
       'windows/js/ui/prefs.js': '747ceada83286471',
       'windows/js/ui/device.js': 'a12f18f9118a8f74',
       'windows/js/ui/pairlink.js': '3e8827b03eb58e51',
-      'windows/js/ui/connection.js': '8488b46874f31525',
+      'windows/js/ui/connection.js': 'eb8df5fcdb1ded94',
       'windows/js/ui/nearby.js': '5fe2dd63d3a473e1',
       'windows/js/ui/signin.js': 'd5865a0465201be1',
       'windows/js/ui/screens.js': 'a9d5043b1d9b393c',

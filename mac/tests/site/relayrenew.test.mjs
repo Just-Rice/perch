@@ -27,7 +27,7 @@ for (const closed of [true, false]) {
     globalThis.document ??= { addEventListener() {}, removeEventListener() {}, createElement: () => ({ getContext: () => ({}), captureStream: () => ({ getTracks: () => [], addTrack() {} }) }) };
     const c = new Connection({ route: 'passkey', label: 'x', brokers: [], iceServers: [], WebSocketImpl: Socket });
     t.after(() => c.close());
-    Object.assign(c, { live: true, renewKey: 'k', via: 'relay', caps: [], relayOffer: 'o', media: { close() {}, video() {}, audioPackets() {} } });
+    Object.assign(c, { live: true, renewKey: 'k', via: 'relay', caps: ['ack'], relayOffer: 'o', media: { close() {}, video() {}, audioPackets() {} } });
     const first = await keys(), second = await keys();
     c._relaySide = async () => ({ answer: 'a', url: 'ws://one', keys: first.page });
     await c._answerRelay();
@@ -53,6 +53,7 @@ for (const closed of [true, false]) {
     const fresh = Socket.last;
     c.sendPointer({ t: 'm', x: .5, y: .5 }); // a finger that keeps moving while it connects
     c.send({ t: 'ping', n: 1 });
+    c._ack(123, true); // a picture of the old room's, opened only now
     await soon();
     fresh.readyState = 1;
     fresh.onmessage({ data: 'peer' });

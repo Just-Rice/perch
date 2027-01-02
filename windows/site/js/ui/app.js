@@ -642,12 +642,14 @@ function retryLater(app, target, e) {
   const wait = AUTO_RETRY_MS[Math.max(0, AUTO_RETRY_MS.length - left)];
   app.ui.progress(`Reconnecting to ${target.mac?.label || target.mac?.name || 'your PC'}`);
   $('progressNote').textContent = `It didn't answer yet. Trying again in ${Math.round(wait / 1000)} seconds…`;
-  const go = () => { if (app.run === run) retry(app, { ...target, autoRetries: left - 1 }); };
-  // (The wait is for a computer that isn't there yet. With no network here, or the page out of sight, that was the reason: at once then.)
-  if (navigator.onLine === false || document.visibilityState !== 'visible') whenOnline(go);
+  const go = autoRetries => { if (app.run === run) retry(app, { ...target, autoRetries }); };
+  // (The wait is for a computer that isn't there yet. With no network here, or the page out of sight, that was the reason: at once then,
+  // and it isn't counted, or a network that comes and goes used up all three within seconds.)
+  const back = () => whenOnline(() => go(left));
+  if (navigator.onLine === false || document.visibilityState !== 'visible') back();
   else {
-    setTimeout(() => whenOnline(go), wait);
-    window.addEventListener('online', go, { once: true });
+    setTimeout(() => whenOnline(() => go(left - 1)), wait);
+    window.addEventListener('online', back, { once: true });
   }
   return true;
 }

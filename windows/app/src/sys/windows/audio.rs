@@ -7,7 +7,7 @@
 //! so the viewer still hears it at full level. The volume is put back when the session ends.
 //!
 //! The viewer's microphone is played on a chosen output (AudioOut), by device id, or the default one.
-use crate::levels::Levels;
+use crate::levels::{Control, Speakers};
 use crate::system::{AudioCapture, AudioSink};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc;
@@ -39,85 +39,49 @@ pub fn process_loopback_available() -> bool { super::build_number() >= 19041 }
 
 // ---- the outputs' volume (for "PC speakers") -----------------------------------------------------------
 
-/// The outputs turned down now, and what each was at before. Every one of them when silent, not only the one in use:
-/// headphones pulled out would otherwise let the sound out of the speakers.
-static DOWN: Mutex<(f64, Vec<(String, Volume, f32)>)> = Mutex::new((1.0, Vec::new()));
+static DOWN: Mutex<Speakers<Volume>> = Mutex::new(Speakers::new());
+
+fn down() -> std::sync::MutexGuard<'static, Speakers<Volume>> { DOWN.lock().unwrap_or_else(|e| e.into_inner()) }
+
+fn note() -> std::path::PathBuf { crate::options::paths::home().join("speakers.json") }
 
 /// The PC's own speakers, 0 (silent) to 1 (as they were). Only with process loopback, where the viewer's copy is taken
 /// before the volume.
 pub fn speakers(level: f64) {
     if !process_loopback_available() { return; }
     com();
-    let mut down = DOWN.lock().unwrap_or_else(|e| e.into_inner());
-    let level = level.clamp(0.0, 1.0);
-    let set = |v: &IAudioEndpointVolume, to: f32| unsafe { v.SetMasterVolumeLevelScalar(to, std::ptr::null()).is_ok() };
-    if level >= 0.999 {
-        // (One unplugged meanwhile stays in the note, until it is there again.)
-        if !down.1.is_empty() {
-            let mut noted = Levels::read(&note());
-            for (id, v, was) in down.1.drain(..) { if set(&v.0, was) { noted.put_back(&id); } }
-            save(noted);
-        }
-        down.0 = 1.0;
-        return;
-    }
-    down.0 = level;
-    let wanted = endpoints(level > 0.0);
-    // Back to how they were: those no longer meant (from silent to only quieter).
-    let mut noted: Option<Levels> = None;
-    down.1.retain(|(id, v, was)| {
-        let keep = level <= 0.0 || wanted.iter().any(|w| w.0 == *id);
-        if !keep && set(&v.0, *was) { noted.get_or_insert_with(|| Levels::read(&note())).put_back(id); }
-        keep
-    });
-    for (id, v) in wanted {
-        // One seen before may have been unplugged and back: the new control is the one that works.
-        if let Some(d) = down.1.iter_mut().find(|d| d.0 == id) { d.1 = Volume(v); continue; }
-        let was = unsafe { v.GetMasterVolumeLevelScalar() }.unwrap_or(1.0);
-        let was = noted.get_or_insert_with(|| Levels::read(&note())).down(&id, was);
-        down.1.push((id, Volume(v), was));
-    }
-    // Written down before it's done: Windows keeps the volume, so a PC switched off now would stay silent for good.
-    if let Some(n) = noted { save(n); }
-    for (_, v, was) in &down.1 { set(&v.0, (*was as f64 * level) as f32); }
+    down().turn(level as f32, endpoints, &note());
 }
 
-fn note() -> std::path::PathBuf { crate::options::paths::home().join("speakers.json") }
-
-fn save(mut noted: Levels) { if let Err(e) = noted.save() { warn!("the PC's volume could not be noted: {e}"); } }
-
-/// Outputs left turned down are put back: by a Roost that had no time to (the PC was switched off; at the start), or that were
-/// gone when the others were (whenever the outputs change). Not while they are meant to be down.
+/// At the start and every few seconds: outputs left turned down that are there (again).
 pub fn speakers_recover() {
-    if DOWN.lock().unwrap_or_else(|e| e.into_inner()).0 < 0.999 { return; }
-    let mut noted = Levels::read(&note());
-    if noted.is_empty() { return; }
     com();
-    for (id, v) in endpoints(false) {
-        let Some(was) = noted.noted(&id) else { continue };
-        if unsafe { v.SetMasterVolumeLevelScalar(was, std::ptr::null()) }.is_ok() { noted.put_back(&id); }
-    }
-    save(noted);
+    down().recover(endpoints, &note());
 }
 
 /// Outputs plugged in or chosen since then are turned down too. Called often, so it does nothing while nothing is down.
 pub fn speakers_again() {
-    let level = DOWN.lock().unwrap_or_else(|e| e.into_inner()).0;
-    if level < 0.999 { speakers(level); }
+    let level = { let d = down(); if !d.is_down() { return; } d.level() };
+    speakers(level as f64);
 }
 
 // SAFETY: the endpoint volume interface is free-threaded (MTA), and only used from the controller's thread.
 struct Volume(IAudioEndpointVolume);
 unsafe impl Send for Volume {}
 
+impl Control for Volume {
+    fn get(&self) -> Option<f32> { unsafe { self.0.GetMasterVolumeLevelScalar() }.ok() }
+    fn set(&self, to: f32) -> bool { unsafe { self.0.SetMasterVolumeLevelScalar(to, std::ptr::null()) }.is_ok() }
+}
+
 /// The volume controls of the outputs in use: the default one, or all of them.
-fn endpoints(only_default: bool) -> Vec<(String, IAudioEndpointVolume)> {
+fn endpoints(only_default: bool) -> Vec<(String, Volume)> {
     let mut out = vec![];
     unsafe {
         let Ok(e) = CoCreateInstance::<_, IMMDeviceEnumerator>(&MMDeviceEnumerator, None, CLSCTX_ALL) else { return out };
         let mut add = |d: IMMDevice| {
             let (Ok(id), Ok(v)) = (d.GetId(), d.Activate::<IAudioEndpointVolume>(CLSCTX_ALL, None)) else { return };
-            out.push((pwstr(id), v));
+            out.push((pwstr(id), Volume(v)));
         };
         if only_default { if let Ok(d) = e.GetDefaultAudioEndpoint(eRender, eConsole) { add(d); } return out; }
         let Ok(list) = e.EnumAudioEndpoints(eRender, DEVICE_STATE_ACTIVE) else { return out };
@@ -508,7 +472,7 @@ mod tests {
     fn the_speakers_go_silent_and_come_back() {
         if std::env::var_os("CI").is_none() { return; }
         com();
-        let look = || endpoints(false).iter().map(|(_, v)| unsafe { v.GetMasterVolumeLevelScalar() }.unwrap_or(-1.0)).collect::<Vec<f32>>();
+        let look = || endpoints(false).iter().map(|(_, v)| v.get().unwrap_or(-1.0)).collect::<Vec<f32>>();
         let before = look();
         println!("outputs: {before:?}");
         speakers(0.0);
@@ -518,7 +482,7 @@ mod tests {
         assert_eq!(note().exists(), !before.is_empty());
         speakers_recover();
         assert!(look().iter().all(|v| *v == 0.0), "not while they are to be silent");
-        *DOWN.lock().unwrap() = (1.0, vec![]);
+        *down() = Speakers::new();
         speakers_recover();
         assert!(look().iter().zip(&before).all(|(a, b)| (a - b).abs() < 0.01), "recovered: {before:?} then {:?}", look());
         speakers(0.5);

@@ -326,7 +326,8 @@ impl App {
             }
             if last_outputs.elapsed() >= Duration::from_secs(5) && !self.o.synthetic {
                 last_outputs = Instant::now();
-                if sys::audio_outputs_changed() { sys::speakers_recover(); self.send_audio_outputs(); }
+                sys::speakers_recover();
+                if sys::audio_outputs_changed() { self.send_audio_outputs(); }
             }
         }
         let code = if self.o.exit_with_host { self.last_host_status.unwrap_or(1) } else { 0 };

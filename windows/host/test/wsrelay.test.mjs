@@ -406,6 +406,23 @@ test('acks from the viewer: the round trip and what got through slow it to the l
   media.stop();
 });
 
+test('acks: on a still page a late round trip is said once, and a picture that waits for its ack still counts', () => {
+  let t = 0;
+  const media = new WsMediaSender({ peer: { bufferedAmount: 0, _send: () => {} }, now: () => t, onKeyframe: () => {}, onBitrate: () => {} });
+  media.start();
+  const said = [], picture = ptsUs => media.pushVideo({ keyframe: ptsUs === 0, ptsUs, data: new Uint8Array(3000) });
+  const judge = () => { const was = media.bitrate.onReport; media.bitrate.onReport = r => { said.push(r.rtt === undefined ? null : Math.round(r.rtt * 1000)); }; media._judge(); media.bitrate.onReport = was; };
+  picture(0); t = 50; media.onAck(0, 0);
+  t = 100; picture(100_000); t = 380; media.onAck(100_000, 0);
+  for (t = 500; t <= 2500; t += 500) judge();
+  assert.ok(said[0] > 50, `${said}`);
+  assert.deepEqual(said.slice(1), [null, null, null, null]);
+  said.length = 0;
+  picture(3_000_000); t += 900; judge();
+  assert.ok(said[0] > 500, `waiting: ${said}`);
+  media.stop();
+});
+
 test('acks: a frame acked after a wait counts only its time on the way, and acks never seen leave the old behaviour', () => {
   let t = 0;
   const peer = { bufferedAmount: 0, _send: () => {} };

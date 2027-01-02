@@ -922,7 +922,7 @@ export class BitrateController {
     const less = sent <= trial.sent * 0.9 || sent <= trial.target * 0.5;
     // (Frames held back: there is a queue. Little goes out then whatever the link does, and 738 ms of queue on a 400 kbit/s
     // link passed for its usual delay, and where it ran out was forgotten.)
-    if (!less || this.stalled() || this.holdingBack() || got < sent * 0.9 || got > sent * 1.1) return;
+    if (!less || !(sent > 0) || this.stalled() || this.holdingBack() || got < sent * 0.9 || got > sent * 1.1) return;
     this.cutTrial = null;
     this.noiseMs = Math.min(NOISE_MAX_MS, Math.max(this.noiseMs, late));
     this.noiseAt = t;

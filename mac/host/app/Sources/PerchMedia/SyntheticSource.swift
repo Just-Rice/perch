@@ -38,6 +38,7 @@ public final class SyntheticVideoSource {
     private static let pageHeights = 6
     private lazy var page = Self.typePage(width: width, height: height * Self.pageHeights)
     private var readingSince: Date?
+    private static var onceSince: Date?
     private let pages = ProcessInfo.processInfo.environment["PERCH_SYNTHETIC_PAGES"] == "1"
     private let text = ProcessInfo.processInfo.environment["PERCH_SYNTHETIC_TEXT"] == "1"
     private var noise: UInt32 = 0x1234_5678
@@ -68,9 +69,10 @@ public final class SyntheticVideoSource {
         defer { CVPixelBufferUnlockBaseAddress(pb, []) }
 
         if readingText {
-            let since = readingSince ?? Date()
+            let first = readingSince == nil, since = (readingOnce ? Self.onceSince : nil) ?? readingSince ?? Date()
             readingSince = since
-            if readingOnce, Date().timeIntervalSince(since) > 11.5 { return nil }
+            if readingOnce { Self.onceSince = since } // (another size makes another of these: it isn't scrolled again for that)
+            if readingOnce, !first, Date().timeIntervalSince(since) > 11.5 { return nil }
             drawPage(pb, scrolledBy: Self.scrolled(after: Date().timeIntervalSince(since), height: height), index: index)
             return pb
         }

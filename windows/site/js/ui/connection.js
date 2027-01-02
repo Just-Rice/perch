@@ -587,9 +587,10 @@ export class Connection {
 
   _useRelayKeys(keys) {
     const byType = this._relayByType;
-    this.relayCipher = new RelayCipher({
+    const cipher = this.relayCipher = new RelayCipher({
       keys,
-      out: bytes => { try { if (this.relaySocket?.readyState === 1) this.relaySocket.send(bytes); } catch {} },
+      // (Not what was still being encrypted for the room before: the new one's computer can't read it, and would close it.)
+      out: bytes => { try { if (this.relayCipher === cipher && this.relaySocket?.readyState === 1) this.relaySocket.send(bytes); } catch {} },
       deliver: (type, payload) => {
         if (type === RELAY_T.VIDEO) {
           const v = readVideo(payload);

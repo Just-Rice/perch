@@ -9,15 +9,19 @@ class Socket {
   send(d) { this.sent.push(d); }
   close() { this.readyState = 3; }
 }
-const soon = () => new Promise(r => setTimeout(r, 5));
+const soon = () => new Promise(r => setTimeout(r, 30));
+// (Encrypting takes its time on a busy computer.)
+const until = async ok => { for (let i = 0; i < 500 && !ok(); i++) await new Promise(r => setTimeout(r, 10)); };
 const keys = async () => {
   const [a, b] = await Promise.all([1, 2].map(() => crypto.subtle.generateKey({ name: 'AES-GCM', length: 256 }, false, ['encrypt', 'decrypt'])));
   return { page: { send: a, recv: b }, computer: { send: b, recv: a } };
 };
-// What the computer hears of what a socket sent.
-async function heard(socket, k) {
+// What the computer hears of what a socket sent, `n` messages.
+async function heard(socket, k, n) {
+  await until(() => socket.sent.filter(m => typeof m !== 'string').length >= n);
   const got = [], ch = new Channel({ keys: k, out() {}, deliver: (_, p) => got.push(JSON.parse(new TextDecoder().decode(p))), onError: e => got.push(`error: ${e.message}`) });
   for (const m of socket.sent.splice(0)) if (typeof m !== 'string') ch.open(m);
+  await until(() => got.length >= n || got.some(m => typeof m === 'string'));
   await soon();
   return got;
 }
@@ -38,7 +42,7 @@ for (const closed of [true, false]) {
     c.send({ t: 'quality', preset: 'sharp' });
     c.send({ t: 'away', on: true });
     await soon();
-    assert.deepEqual((await heard(old, first.computer)).map(m => m.t), ['quality', 'away']);
+    assert.deepEqual((await heard(old, first.computer, 2)).map(m => m.t), ['quality', 'away']);
     const quiet = performance.now() + 1; // (the computer was last heard here)
     await soon();
 
@@ -60,6 +64,6 @@ for (const closed of [true, false]) {
     c.send({ t: 'renews' });
     c._sayAgain(quiet);
     await soon();
-    assert.deepEqual(await heard(fresh, second.computer), [{ t: 'renews' }, { t: 'away', on: false }, { t: 'view', edge: 2000 }]);
+    assert.deepEqual(await heard(fresh, second.computer, 3), [{ t: 'renews' }, { t: 'away', on: false }, { t: 'view', edge: 2000 }]);
   });
 }

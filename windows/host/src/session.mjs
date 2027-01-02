@@ -233,14 +233,18 @@ export class Session {
 
   async _onControlOpen() {
     if (this.state === 'ready' && this.pathless) {
-      // (What the link carried: where it last ran out, or else the most so far. By the target alone each new path began at 85% of the
-      // one before: after a dozen on a 20 Mbit/s link, 3 of 6 Mbit/s and 30 frames a second, for good; January 2027.)
-      // Cut since, with the place forgotten by now: what it was cut to. A limit that was itself only a memory holds nothing back.
-      const { room = 0, target = 0, ceilingHinted, lastDecrease } = this.media.bitrate;
-      const was = this.linkWas = room > 0 && !ceilingHinted ? room : lastDecrease ? target : Math.max(target, room, this.linkWas ?? 0);
+      // What the link carried when the viewer last had a picture: where it ran out, what it was cut to, or else the most so far. (By the
+      // target at the end each new path began lower than the one before, cut once more in each silence: after a dozen on a 20 Mbit/s
+      // link, 3 of 6 Mbit/s and 30 frames a second, for good; January 2027. A limit that was only a memory holds nothing back.)
+      const end = this.media.bitrate, { target, room, byMemory, cut } = this.media.known ?? end.known;
+      const was = this.linkWas = room > 0 && !byMemory ? room : cut ? target : Math.max(target, room, this.linkWas ?? 0);
+      // (Cut in the silence: the viewer may be on another network by now, so carefully at first, as with nothing known.)
+      const silent = end.lastDecrease !== cut;
+      this.log?.info(`the new path goes by ${Math.round(was)} kbit/s${silent ? ', carefully' : ''} (it was at ${target}${room > 0 ? `, limit ${room}${byMemory ? ' by memory' : ''}` : ''}${cut ? ', cut before' : ''})`);
       this.pathless = false;
       this._startMedia();
-      if (was > 0) this.media.bitrate.startFrom(Math.max(FLOOR_KBPS, Math.round(was)));
+      const b = this.media.bitrate;
+      if (was > 0) b.startFrom(Math.max(FLOOR_KBPS, Math.round(silent ? Math.min(was, b.preset.kbps - 1) : was)));
       this._pathBack(this.renewN);
       return;
     }

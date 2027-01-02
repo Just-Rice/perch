@@ -2046,12 +2046,14 @@ test('a relay path renewed again and again starts as fast as the first time', as
   s.media.bitrate._set(QUALITY.balanced.kbps * 0.9);
   for (let i = 0; i < 12; i++) { now += 15000; s.pathless = true; await s._onControlOpen(); starts.push(s.media.bitrate.target); }
   assert.ok(Math.min(...starts) >= starts[0], `${first}: ${starts}`);
-  const after = async was => { s.media.bitrate = was; s.pathless = true; await s._onControlOpen(); return s.media.bitrate.target; };
-  assert.ok(await after({ room: 1000, target: 900 }) <= 1000, 'ran out: as it is, lower than before');
+  const after = async (known, lastDecrease = known.cut ?? 0) => { s.media = { known: { room: 0, byMemory: false, cut: 0, ...known }, bitrate: { lastDecrease } }; s.pathless = true; await s._onControlOpen(); return s.media.bitrate.target; };
+  assert.ok(await after({ room: 1000, target: 900, cut: 5 }) <= 1000, 'ran out: as it is, lower than before');
   s.linkWas = 20000;
-  assert.ok(await after({ room: 0, target: 1305, lastDecrease: 5 }) <= 1305, 'cut, and where is forgotten by now: not at the speed from before the cut');
+  assert.ok(await after({ target: 1305, cut: 5 }) <= 1305, 'cut, and where is forgotten by now: not at the speed from before the cut');
   s.linkWas = 3300;
-  assert.equal(await after({ room: 3300, target: 14000, ceilingHinted: true }), QUALITY.balanced.kbps, 'better than it was remembered');
+  assert.equal(await after({ room: 3300, target: 14000, byMemory: true }), QUALITY.balanced.kbps, 'better than it was remembered');
+  for (let i = 0; i < 12; i++) assert.equal(await after({ target: 6000 }, 7), 3000, 'cut in the silence before it: carefully,');
+  assert.equal(s.linkWas, 14000, 'and what the link carried stays known');
 });
 
 test('a signed-in viewer whose path died gets a new one, and stays signed in', async (t) => {

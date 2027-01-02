@@ -2073,18 +2073,19 @@ test('a very slow link: a whole picture leaves as fast as the link is, keeps tho
   const m = new MediaSender({ video: fakeSender(1), quality: 'balanced', now: () => t, onKeyframe: () => asked.push(t) }), asked = [], left = [];
   m.enabled = true; m.opening = null; m.opened = true; m.waitingForKeyframe = false;
   m.bitrate.target = 120;
-  m.pacer.now = () => t; m.pacer.last = t;
+  // (The pacer goes by a clock of its own, as it does for real.)
+  m.pacer.now = () => t - 1e6; m.pacer.last = m.pacer.now();
   m.pacer.send = p => left.push([t, p.payload.length]);
   const every = globalThis.setInterval;
   globalThis.setInterval = () => 1;
   try {
     const picture = (bytes, keyframe) => m.pacer.push({ packets: Array.from({ length: Math.ceil(bytes / 1000) }, () => ({ payload: Buffer.alloc(Math.min(1000, bytes)) })), bytes, keyframe });
     picture(30_000, true); // 2 s at 120 kbit/s
-    for (let i = 1; i <= 2400; i++) {
+    for (let i = 1; i <= 2800; i++) {
       t++;
       if (i % 200 === 0) picture(400, false);
       if (i % 5 === 0) m.pacer._tick();
-      if (i === 1500 || i === 2100) assert.equal(m.askKeyframe('browser asked (PLI)', true), false, `${i} ms: still on its way`);
+      if (i === 1500 || i === 2100 || i === 2700) assert.equal(m.askKeyframe('browser asked (PLI)', true), false, `${i} ms: still on its way`);
     }
   } finally { globalThis.setInterval = every; }
   const upTo = ms => left.filter(l => l[0] <= 1000 + ms).reduce((n, l) => n + l[1], 0);

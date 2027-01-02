@@ -55,7 +55,7 @@ test("Perch's Update always asks for the latest release, even when Perch was ope
 // The whole script, in a folder of its own: a made-up Perch 1 that is running, a release of Perch 2, and stand-ins for the
 // commands that would reach this Mac's own Perch. `faulty`: shell for one of them, put before what it does otherwise.
 // `named`: whether the folder is given (--dir), or to be found out.
-async function update(t, faulty = {}, { named = true } = {}) {
+async function update(t, faulty = {}, { named = true, home = true } = {}) {
   const dir = mkdtempSync(join(tmpdir(), 'perch-install-test-'));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   const apps = join(dir, 'Apps'), bin = join(dir, 'bin'), said = join(dir, 'said'), running = join(dir, 'running');
@@ -97,7 +97,7 @@ async function update(t, faulty = {}, { named = true } = {}) {
   const script = join(dir, 'install.sh');
   writeFileSync(script, readFileSync(SCRIPT, 'utf8').replaceAll('/Applications', join(dir, 'NotHere')));
   const code = await new Promise(resolve => {
-    const p = spawn('/bin/bash', [script, '--update', ...(named ? ['--dir', apps] : [])], { stdio: 'ignore', env: { ...process.env, HOME: join(dir, 'home'), PATH: `${bin}:${process.env.PATH}`, APPS: apps, OTHER: join(dir, 'Other'),
+    const p = spawn('/bin/bash', [script, '--update', ...(named ? ['--dir', apps] : [])], { stdio: 'ignore', env: { ...process.env, HOME: home ? join(dir, 'home') : undefined, PATH: `${bin}:${process.env.PATH}`, APPS: apps, OTHER: join(dir, 'Other'),
       SAID: said, RUNNING: running, PERCH_RELEASES_API: `http://127.0.0.1:${server.address().port}/releases` } });
     p.on('close', (c, sig) => resolve(sig ?? c));
   });
@@ -118,6 +118,11 @@ test('an update that fails or is stopped leaves a whole Perch, and it runs', { s
   // The new one can't be put in its place.
   const failed = await update(t, { mv: 'case "$1" in *.new.*) exit 1;; esac' });
   assert.deepEqual(failed, { ...old, code: 1, said: [failed.said[0], 'open 1'] });
+  assert.equal(update.logged.length, 1);
+  // Nor the old one be moved out of it.
+  const stuck = await update(t, { mv: 'case "$2" in *.old) exit 1;; esac' });
+  assert.deepEqual(stuck, { ...old, code: 1, said: [stuck.said[0], 'open 1'] });
+  assert.deepEqual(update.logged, ["[update] WARN  couldn't move the old Perch aside."]);
   // And its own clean-up fails as well (a disk so full that nothing can be removed).
   const both = await update(t, { mv: 'case "$1" in *.new.*) exit 1;; esac', rm: 'case "$2" in */perch-install.*) /bin/rm "$@"; exit 1;; esac' });
   assert.deepEqual(both, { ...old, code: both.code, said: [both.said[0], 'open 1'] });
@@ -133,6 +138,8 @@ test('an update that never comes up is undone: the Perch before it is back, and 
   // It quits at once.
   assert.deepEqual(await update(t, { open: `if ${v2}; then echo "open 2" >> "$SAID"; exit 0; fi` }), back);
   assert.deepEqual(update.logged, ["[update] WARN  Perch 2.0.0 didn't start, so the one before it is back."], 'its log says so');
+  // Without a home folder there is no log, and it is still a failure.
+  assert.deepEqual(await update(t, { open: `if ${v2}; then echo "open 2" >> "$SAID"; exit 0; fi` }, { home: false }), back);
   // Its host can't start: another one each time it is looked at, or none.
   assert.deepEqual(await update(t, { pgrep: `case "$*" in *Helpers/node*) if ${v2}; then echo $RANDOM$RANDOM; exit 0; fi;; esac` }), back);
   assert.deepEqual(await update(t, { pgrep: `case "$*" in *Helpers/node*) if ${v2}; then exit 1; fi;; esac` }), back);

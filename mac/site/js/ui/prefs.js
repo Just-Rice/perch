@@ -46,7 +46,8 @@ export function defaultPrefs({ apple = false } = {}) {
     // Game controls (viewer/gamepad.js): the layouts made, the one chosen, whether it's on screen, and the bird's
     // height while it is (out of the controls' way: the top). The shortcut ring's actions (null: the usual ones).
     pads: [], pad: '', padOn: false, padDockY: 0, ring: null,
-    // The first-run cards seen, by kind of device ('phone', 'touch', 'computer'), and the one-time tips seen (viewer/help.js).
+    // The kinds of device ('phone', 'touch', 'computer') the first-run cards were shown for (they come up while there are
+    // none), and the one-time tips seen (viewer/help.js).
     introSeen: [], tipsSeen: [],
     // Swiping sideways, as on a Mac: two fingers on a touchpad scroll; three on a touch screen switch desktops.
     padSwipe: 'off', swipe: 'spaces',
@@ -110,6 +111,11 @@ const CHECKS = {
 // the person it looked as if sound had stopped working (December 2026). Each visit starts with sound on.
 export const VISIT_ONLY = ['muted'];
 
+// Shown once, whichever tab it was in. A tab opened before that knows nothing of it, and wrote its own list over the saved one
+// with the next thing it remembered (a running session does by itself): the first-run cards came back (January 2027). So
+// these are read again each time, and only ever added to.
+const ONCE = ['introSeen', 'tipsSeen'];
+
 // A phone held sideways. (Wider than any phone held upright, so that one whose keyboard takes half of the screen isn't taken
 // for it; a tablet is wider still.)
 const SIDEWAYS = '(pointer: coarse) and (orientation: landscape) and (min-width: 560px) and (max-width: 1000px) and (max-height: 500px)';
@@ -138,7 +144,14 @@ export class Prefs {
     this.base = Object.fromEntries(PER_MAC.map(k => [k, this.values[k]]));
   }
 
-  get(k) { return this.values[k]; }
+  get(k) { return ONCE.includes(k) ? this._once(k) : this.values[k]; }
+
+  // What this tab has seen, and what any other has.
+  _once(k) {
+    let saved;
+    try { saved = JSON.parse(this.storage.getItem(PREFS_KEY) || '{}')?.[k]; } catch { /* this tab's, then */ }
+    return [...new Set([...(CHECKS[k](saved) ?? []), ...this.values[k]])];
+  }
 
   // The picture's shape the way this screen is held now, and choosing it for that way.
   shapeNow() { return !sideways() ? this.values.shape : this.values.shapeWide ?? (this.values.shape === 'fit' ? 'fill' : this.values.shape); }
@@ -148,6 +161,7 @@ export class Prefs {
   _saved() {
     const out = { ...this.chosen };
     for (const k of VISIT_ONLY) delete out[k];
+    for (const k of ONCE) { const seen = this._once(k); if (seen.length) out[k] = seen; }
     return out;
   }
 

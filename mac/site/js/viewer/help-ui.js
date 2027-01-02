@@ -90,11 +90,9 @@ export class HelpUi {
 
   // --- the first-run cards ---
 
-  // Once for each kind of device (a phone, another touch screen, a computer), unless asked again from the sheet.
+  // Once in this browser, unless asked again from the sheet.
   maybeIntro() {
-    if (this.quiet || this.v.guest || this.v.over) return;
-    const kind = this.ctx().kind;
-    if ((this.v.prefs.get('introSeen') ?? []).includes(kind)) return;
+    if (this.quiet || this.v.guest || this.v.over || this.v.prefs.get('introSeen')?.length) return;
     this.showIntro();
   }
 
@@ -103,6 +101,10 @@ export class HelpUi {
     this.cards = introCards(this.ctx());
     this.at = 0;
     this.$('intro').hidden = false;
+    // Seen as soon as they're up: counted only once they were closed, they came back after every reload, lost connection or
+    // closed tab until someone went through them (January 2027).
+    const kind = this.ctx().kind, seen = this.v.prefs.get('introSeen') ?? [];
+    if (!seen.includes(kind)) this.v.prefs.set('introSeen', [...seen, kind]);
     this._card();
     this.$('introNext').focus({ preventScroll: true });
   }
@@ -111,8 +113,6 @@ export class HelpUi {
     const el = this.$('intro');
     if (el.hidden) return;
     el.hidden = true;
-    const kind = this.ctx().kind, seen = this.v.prefs.get('introSeen') ?? [];
-    if (!seen.includes(kind)) this.v.prefs.set('introSeen', [...seen, kind]);
     this.v.surface.focus({ preventScroll: true });
   }
 

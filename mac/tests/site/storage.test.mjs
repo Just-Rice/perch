@@ -218,6 +218,21 @@ test('Prefs: each Mac keeps its own quality, shape and speeds; a new Mac starts 
   assert.doesNotThrow(() => r.set('shape', 'fill'));
 });
 
+test('what is shown once stays seen, whichever tab saves something next', () => {
+  const st = memStorage();
+  const old = new Prefs({ storage: st }), p = new Prefs({ storage: st }); // `old`: a tab opened before the cards were seen
+  p.set('introSeen', ['phone']);
+  p.set('tipsSeen', ['zoom']);
+  assert.deepEqual(old.get('introSeen'), ['phone'], 'a tab already open knows too');
+  old.set('volume', 0.5);
+  old.set('tipsSeen', ['swipe']);
+  const next = new Prefs({ storage: st });
+  assert.deepEqual([next.get('introSeen'), next.get('tipsSeen').sort(), next.get('volume')], [['phone'], ['swipe', 'zoom'], 0.5]);
+  const blocked = new Prefs({ storage: memStorage({ throwOn: 'getset' }) });
+  blocked.set('introSeen', ['phone']);
+  assert.deepEqual(blocked.get('introSeen'), ['phone'], 'nothing can be saved: for this visit, then');
+});
+
 test('sound switched off lasts for this visit only: it is never saved', () => {
   const st = memStorage();
   const p = new Prefs({ storage: st });

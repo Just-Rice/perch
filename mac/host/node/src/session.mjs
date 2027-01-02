@@ -861,7 +861,8 @@ export class Session {
     this.silent = 0;
     this._send({ t: 'renewed', n });
     this.peer.nudge?.();
-    this.sendStatus();
+    // (Over the relay, what was said in between is lost.)
+    this.sendStatus(this.transport === 'relay' && !this.guest ? this.hub.standing?.(this) : {});
     // (Out of sight nothing is sent that could measure it: then, once it is back.)
     if (this.away) this.otherPath = true;
     const other = !this.away && this._startAgain('new path');
@@ -964,7 +965,7 @@ export class Session {
     if (quiet) { this.peer.nudge?.(); this._unrest(); this._timer(() => this.sendStatus(), 50); }
     if (msg.t === 'ping') this.pinged = true;
     // A guest may only keep the connection alive and ask for a fresh picture; everything else is the owner's.
-    if (this.guest && msg.t !== 'ping' && msg.t !== 'keyframe' && msg.t !== 'away' && msg.t !== 'renews') return;
+    if (this.guest && msg.t !== 'ping' && msg.t !== 'keyframe' && msg.t !== 'away' && msg.t !== 'renews' && msg.t !== 'no-hevc') return;
     switch (msg.t) {
       case 'ping':
         if (Number.isFinite(msg.n) && Number.isFinite(msg.ts)) this._send({ t: 'pong', n: msg.n, ts: msg.ts });
@@ -1132,8 +1133,9 @@ export class Session {
         }
         this.needKey = true;
         const rested = this.resting;
-        // (Cut before it was away, or as its phone put it to sleep: that link says little about this one.)
-        const other = (this.otherPath || (rested && this.media?.bitrate?.unspent === false)) && this._startAgain('viewer back');
+        // (Cut before it was away, or as its phone put it to sleep: that link says little about this one. What the phone remembers of its
+        // link stays: begun at full size without it, a 1500 kbit/s link showed its first picture after 0.7 to 1 s and not 0.45.)
+        const other = (this.otherPath || (rested && this.media?.bitrate?.lastDecrease)) && this._startAgain('viewer back');
         this.otherPath = this.resting = false;
         // A capture back at full speed starts with a keyframe of its own. (One asked for as well came from an encoder set for a
         // picture a second, so a big one: 50 ms more on a 4 Mbit/s relay.)

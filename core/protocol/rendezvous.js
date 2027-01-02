@@ -86,7 +86,7 @@ export function brokerLogin(url) {
 
 const WAKE_CHECK_MS = 5000;
 const WAKE_GAP_MS = 20000;
-const EAGER_RETRY_MS = 400;
+const EAGER_RETRY_MS = 1000; // (every 400 ms, Chrome held new connections back after a dozen refused ones, for seconds)
 
 // --- the multi-broker client ---
 

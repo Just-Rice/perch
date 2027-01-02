@@ -14,7 +14,7 @@
 // 10-minute cache has run out, which for a page opened now and then it nearly always has (December 2026).
 const PAGES = {
   'connect.html': {
-    'version': '5344eadaae79e294',
+    'version': 'b324bfc141bfca11',
     'files': {
       'img/icon.svg': '14b1bcdbe68fe0be',
       'app.webmanifest': '5d92efbadc48abbe',
@@ -39,7 +39,7 @@ const PAGES = {
       'js/ui/icons.js': '3089f707a6cb8fa8',
       'js/blank.js': '5e5a8efe7b050cea',
       'js/shared/bytes.js': 'f0ce629981fbdbde',
-      'js/shared/rendezvous.js': 'd250e25c421b0599',
+      'js/shared/rendezvous.js': 'a711d73401cbb74a',
       'js/shared/wsrelay.js': '4b5a60bcc0971cab',
       'js/ui/fresh.js': '1d6c446e5cf64482',
       'js/ui/warm.js': '1221a28bc4400d9c',
@@ -92,7 +92,7 @@ const PAGES = {
     }
   },
   'windows/connect.html': {
-    'version': '2fd9ff4492c9c040',
+    'version': '5e1f575a26b4722a',
     'files': {
       'windows/img/icon.svg': '4b5e1119b2797e1a',
       'windows/app.webmanifest': '8d76459d144faf50',
@@ -114,7 +114,7 @@ const PAGES = {
       'windows/js/ui/icons.js': '0852ca49bc4184da',
       'windows/js/blank.js': 'd3315722cb82dee3',
       'windows/js/shared/bytes.js': 'f0ce629981fbdbde',
-      'windows/js/shared/rendezvous.js': 'd250e25c421b0599',
+      'windows/js/shared/rendezvous.js': 'a711d73401cbb74a',
       'windows/js/shared/wsrelay.js': '4b5a60bcc0971cab',
       'windows/js/ui/fresh.js': '1d6c446e5cf64482',
       'windows/js/ui/warm.js': '1221a28bc4400d9c',
@@ -185,7 +185,9 @@ self.addEventListener('activate', e => e.waitUntil((async () => {
   // just filled), so that the very next visit is quick, not only the one after. Not waited for.
   for (const c of await self.clients.matchAll({ type: 'window' })) {
     const page = pageOf(relative(new URL(c.url)));
-    if (page) fill(page).catch(() => {});
+    if (!page) continue;
+    if (!viewing.has(c.id)) other.add(c.id); // (of which version isn't known here)
+    fill(page).catch(() => {});
   }
 })()));
 
@@ -217,7 +219,8 @@ async function navigate(e) {
     if (hit) return hit;
   }
   const page = pageOf(path);
-  try { res = await fetch(page ? checked(e.request) : e.request); } catch {
+  // (No network just now, as on a phone that has just woken: the browser's own copy, if it still has one, rather than the note below.)
+  try { res = await (page ? fetch(checked(e.request)).catch(() => fetch(e.request)) : fetch(e.request)); } catch {
     return new Response(OFFLINE, { status: 503, headers: { 'Content-Type': 'text/html; charset=utf-8' } });
   }
   if (page && res.ok && e.resultingClientId) {

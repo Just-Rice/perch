@@ -40,7 +40,9 @@ self.addEventListener('activate', e => e.waitUntil((async () => {
   // just filled), so that the very next visit is quick, not only the one after. Not waited for.
   for (const c of await self.clients.matchAll({ type: 'window' })) {
     const page = pageOf(relative(new URL(c.url)));
-    if (page) fill(page).catch(() => {});
+    if (!page) continue;
+    if (!viewing.has(c.id)) other.add(c.id); // (of which version isn't known here)
+    fill(page).catch(() => {});
   }
 })()));
 
@@ -72,7 +74,8 @@ async function navigate(e) {
     if (hit) return hit;
   }
   const page = pageOf(path);
-  try { res = await fetch(page ? checked(e.request) : e.request); } catch {
+  // (No network just now, as on a phone that has just woken: the browser's own copy, if it still has one, rather than the note below.)
+  try { res = await (page ? fetch(checked(e.request)).catch(() => fetch(e.request)) : fetch(e.request)); } catch {
     return new Response(OFFLINE, { status: 503, headers: { 'Content-Type': 'text/html; charset=utf-8' } });
   }
   if (page && res.ok && e.resultingClientId) {

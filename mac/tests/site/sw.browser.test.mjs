@@ -110,6 +110,15 @@ test('the home-screen app starts at the connect page without asking the website 
   await page.eval(`document.querySelector('a').click()`);
   await page.waitFor(`!document.title.includes('offline') && !!document.getElementById('s-home')`, { what: 'the page again' });
   assert.equal(await page.eval(`performance.getEntriesByType('navigation')[0].name.split('#')[1]`), 'kept=1');
+  // A copy the browser may still keep opens without a network, as on a phone that has just woken.
+  stack.server.how.cached = () => 1;
+  try {
+    await visit(page);
+    stack.server.how.down = true;
+    await page.goto('about:blank');
+    await page.goto(`${stack.base}connect.html?sw=1${local()}`);
+    await page.waitFor(HOME, { what: 'the home screen, without a network' });
+  } finally { stack.server.how.down = false; stack.server.how.cached = null; }
 });
 
 // A tab left open on the sign-in screens while the website changes (js/ui/fresh.js); ?fresh=0: at every look.

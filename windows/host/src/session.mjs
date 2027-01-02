@@ -12,6 +12,7 @@ import { PROTO, AUTH_TIMEOUT_MS, QUALITY, EDGE_NEEDS_KBPS } from '../../site/js/
 import { AuthError } from './auth.mjs';
 import { MediaSender, ResolutionGovernor, FpsGovernor, ladderAtLeast, FLOOR_KBPS, ScreenPauses } from './media.mjs';
 import { relayDay } from './wsrelay.mjs';
+import { ClipSender } from './clipsend.mjs';
 import { readAnswer, sessionKeys } from '../../site/js/shared/wsrelay.js';
 import { validateInput, RateLimiter, POINTER_RATE, INPUT_RATE, CONTROL_RATE } from './input.mjs';
 import { ROUTE_WORDS } from '../../site/js/shared/route.js';
@@ -32,6 +33,7 @@ export const MAX_CLIP_CHARS = 30000; // clipboard text, either way (the app has 
 export const MAX_CLIP_IMAGE = 20 * 1024 * 1024;
 export const CLIP_PART_CHARS = 48 * 1024;
 const MAX_CLIP_B64 = Math.ceil(MAX_CLIP_IMAGE / 3) * 4;
+const CLIP_WAITING = 48 * 1024; // bytes still to go out, before another piece of one sent from here
 const CLIP_PART_RATE = { rate: 400, burst: 600 }; // pieces of an image only; everything else has CONTROL_RATE
 const B64_RE = /^[A-Za-z0-9+/]*={0,2}$/;
 export const STATUS_EVERY_MS = 2000;
@@ -116,6 +118,13 @@ export class Session {
     this.chain = Promise.resolve();
     this.controlRate = new RateLimiter(CONTROL_RATE);
     this.clipPartRate = new RateLimiter(CLIP_PART_RATE);
+    // A copied picture takes what the pictures of the screen leave of the link, a quarter to half of it (clipsend.mjs).
+    this.clipOut = new ClipSender({
+      send: m => this.state === 'ready' && !this.pathless && this._send(m),
+      rate: () => { const b = this.media.bitrate.target; return Math.min(b / 2, Math.max(b / 4, b * 0.8 - (this.lastSample?.kbps ?? b))); },
+      late: () => (this.peer.channels.control.bufferedAmount ?? 0) > CLIP_WAITING || !!this.media.late,
+      maxParts: Math.ceil(MAX_CLIP_B64 / CLIP_PART_CHARS), partChars: CLIP_PART_CHARS,
+    });
     this.inputRate = new RateLimiter(INPUT_RATE);
     this.controlDone = 0; // the last numbered step of signing in acted on, see _onControl
     this.inputDone = 0; // the last numbered input message acted on, see _numbered
@@ -246,6 +255,7 @@ export class Session {
       this._startMedia();
       const b = this.media.bitrate;
       if (was > 0 && !(silent && was * 0.85 >= b.target)) b.startFrom(Math.max(FLOOR_KBPS, Math.round(was)));
+      this.clipOut.again();
       this._pathBack(this.renewN);
       return;
     }
@@ -1209,11 +1219,13 @@ export class Session {
     if (this.state !== 'ready' || this.guest) return;
     const m = { t: 'clip', ok: !!ok, text: ok ? String(text ?? '').slice(0, MAX_CLIP_CHARS) : '' };
     if (ok && typeof image === 'string' && image.length > 0 && image.length <= MAX_CLIP_B64) {
-      const id = toB64url(randomBytes(9)), n = Math.ceil(image.length / CLIP_PART_CHARS);
-      for (let i = 0; i < n; i++) this._send({ t: 'clip-part', id, i, n, data: image.slice(i * CLIP_PART_CHARS, (i + 1) * CLIP_PART_CHARS) });
+      const id = toB64url(randomBytes(9));
       m.img = { id, mime: 'image/png' };
+      if (auto) m.auto = true;
+      return this.clipOut.start(id, image, m);
     }
     if (auto) m.auto = true;
+    this.clipOut.stop(); // (an older picture still on its way)
     this._send(m);
   }
 
@@ -1297,6 +1309,7 @@ export class Session {
         `${((this.now() - this.createdAt) / 1000).toFixed(1)} s after the hello)`);
     }
     this.state = 'ended';
+    this.clipOut.stop();
     this.endReason = reason;
     this.ws?.early?.close();
     for (const id of this.timers) { clearTimeout(id); clearInterval(id); }

@@ -762,7 +762,7 @@ test('clipboard images both ways in pieces, and what is copied on the Mac comes 
   assert.equal(m.text, 'copied on the Mac');
   assert.equal(m.img.id, got[0].id);
   assert.equal(got.map(p => p.data).join(''), png);
-  assert.equal(got.length, parts.length);
+  assert.ok(got.length > parts.length && got.every((p, i) => p.i === i && p.n === got.length), `${got.length} small pieces, in order`);
 });
 
 test('after a click, the viewer hears whether the Mac now waits for typing', async (t) => {

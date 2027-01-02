@@ -348,6 +348,7 @@ test('passkey sign-in: a wrong code can be retried, each code works once, and a 
   const replay = await passkey(t, ctx, { label: 'Replay', code: [used, used, used] });
   assert.deepEqual([replay.end.t, replay.end.reason], ['denied', 'code-used']);
   assert.deepEqual(replay.v.all.filter(m => m.t === 'denied').map(m => m.reason), ['code-used', 'code-used', 'code-used']);
+  assert.ok(JSON.stringify((await app.call('state')).activity).includes('Used authenticator code typed again'), 'the owner can see it');
   assert.equal((await app.call('state')).session.viewer, 'Chrome on Mac', 'the first viewer is still the one');
 
   // A second device signing in takes over; the first is told why.

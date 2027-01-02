@@ -9,8 +9,9 @@ const MOST_PARTS = 560;              // the computer takes a few more
 // How much may be on its way: what the line brings there in an empty line's round trip, and in `queue` ms more, which is what a key waits.
 // (Measured by what arrives, not by how long an answer takes: a browser begins slowly on every line and speeds up only while it has more to
 // send than it may; held back for its slow answers, 1 MB took 4.6 s and not 2.6 on a fast line of 100 ms.) `first`, `least`, `most`: characters.
+// (`most` is asked about ten times a second at the most: no more than the 400 pieces a second the computer takes.)
 const BY_RELAY = { queue: 50, first: 36 * 1024, least: 20 * 1024, most: 384 * 1024 };
-const DIRECT = { queue: 160, first: 96 * 1024, least: 32 * 1024, most: 1024 * 1024 }; // (the pictures have a way of their own there)
+const DIRECT = { queue: 160, first: 96 * 1024, least: 32 * 1024, most: 480 * 1024 }; // (the pictures have a way of their own there)
 const PING_EVERY_MS = 100;           // (it takes 20 messages a second)
 const PING_LOST_MS = 2000;
 const TIMES = 5;                     // begun again after a new connection, at most

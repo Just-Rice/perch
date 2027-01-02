@@ -130,6 +130,18 @@ function Install-Roost {
     try { Set-Content -LiteralPath (Join-Path $env:LOCALAPPDATA 'Roost\update-ready.txt') -Value $Version -Encoding UTF8 } catch { }
   }
 
+  function Start-Roost([string]$Exe, [bool]$Quiet) {
+    if (Test-RoostTask) {
+      # Through its task, so it runs as administrator again, as it did before (no UAC prompt: the task was
+      # approved once, when "Control admin apps" was turned on).
+      try { Start-ScheduledTask -TaskPath $TaskPath -TaskName $TaskName; return } catch { }
+    }
+    $folder = Split-Path -Parent $Exe
+    if ($Quiet) { Start-Process -FilePath $Exe -ArgumentList '--startup' -WorkingDirectory $folder }
+    else { Start-Process -FilePath $Exe -WorkingDirectory $folder }
+  }
+
+  $reopen = $false # Roost was running and hasn't been started again
   $work = $null
   $stage = $null
   $global:LASTEXITCODE = 0
@@ -314,6 +326,7 @@ function Install-Roost {
     # time; otherwise there is no polite way to ask a tray app, so it is closed after a moment.
     $wasRunning = @(Get-RoostProcesses $dest).Count -gt 0
     if ($wasRunning) {
+      $reopen = -not $NoStart
       Say 'Closing the running Roost...'
       $grace = 3
       if ($Update) { $grace = 30; Write-Ready $version }
@@ -379,19 +392,8 @@ function Install-Roost {
 
     # 7. Start it. --startup starts it quietly in the tray; without it Roost opens its Control Center.
     if (-not $NoStart) {
-      $started = $false
-      if ($hasTask) {
-        # Through its task, so it runs as administrator again, as it did before (no UAC prompt: the task was
-        # approved once, when "Control admin apps" was turned on).
-        try { Start-ScheduledTask -TaskPath $TaskPath -TaskName $TaskName; $started = $true } catch { }
-      }
-      if (-not $started) {
-        if ($Update) {
-          Start-Process -FilePath $exe -ArgumentList '--startup' -WorkingDirectory $dest
-        } else {
-          Start-Process -FilePath $exe -WorkingDirectory $dest
-        }
-      }
+      Start-Roost $exe ([bool]$Update)
+      $reopen = $false
     }
     Say "Roost $version is installed in $dest."
     Write-Result "installed $version"
@@ -414,6 +416,18 @@ function Install-Roost {
     # The install already running reports for itself.
     if (-not $lockBusy) { Write-Result ('failed: ' + $ex.Message + $where) }
   } finally {
+    # Stopped after Roost had closed: nobody may be at this PC, and without Roost nobody can reach it.
+    if ($reopen) {
+      try {
+        if (-not (Test-Path -LiteralPath $dest) -and (Test-Path -LiteralPath $old)) {
+          Start-Sleep -Seconds 2
+          Move-Item -LiteralPath $old -Destination $dest
+        }
+        $exe = Join-Path $dest 'roost.exe'
+        $up = @(Get-RoostProcesses $dest | Where-Object { $_.Name -eq 'roost' }).Count -gt 0
+        if (-not $up -and (Test-Path -LiteralPath $exe)) { Start-Roost $exe $true }
+      } catch { }
+    }
     if ($haveLock -and $lock) { try { $lock.ReleaseMutex() } catch { } }
     # The unpacked copy, if the install stopped before it moved in (it is next to the install folder, not in Temp).
     if ($stage -and (Test-Path -LiteralPath $stage)) { Remove-Item -LiteralPath $stage -Recurse -Force -ErrorAction SilentlyContinue }

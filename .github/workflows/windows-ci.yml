@@ -289,6 +289,30 @@ jobs:
           if (Test-Path $result) { throw 'the refused update wrote update-result.txt' }
           $lock.ReleaseMutex()
 
+          # An update that can't put the new version in place (a file is held open) opens the Roost it closed again.
+          $env:ROOST_TEST = '1'
+          Start-Process -FilePath (Join-Path $dir 'roost.exe') -ArgumentList '--startup' -WorkingDirectory $dir
+          Start-Sleep -Seconds 5
+          $before = @(Get-Process -Name roost -ErrorAction SilentlyContinue)
+          if (-not $before.Count) { throw 'Roost did not start' }
+          $held = [IO.File]::Open((Join-Path $dir 'uninstall.ps1'), 'Open', 'Read', 'None')
+          & powershell -NoProfile -ExecutionPolicy Bypass -File $script -Update -Dir $dir
+          $held.Close()
+          $said = (Get-Content $result -Raw).Trim()
+          "with a file held open: $said"
+          if ($said -notmatch '^failed') { throw 'the update was meant to fail' }
+          Start-Sleep -Seconds 3
+          $after = @(Get-Process -Name roost -ErrorAction SilentlyContinue)
+          if (-not $after.Count) { throw 'Roost stayed closed' }
+          if ($after | Where-Object { $before.Id -contains $_.Id }) { throw 'the old Roost was never closed' }
+          $v = (Get-Content (Join-Path $dir 'VERSION') -Raw).Trim()
+          if ($v -ne $older) { throw "the failed update left $v" }
+          'Roost runs again after an update that failed'
+          $after | Stop-Process -Force
+          Start-Sleep -Seconds 2
+          Remove-Item $result, (Join-Path $env:LOCALAPPDATA 'Roost\update-ready.txt') -ErrorAction SilentlyContinue
+          Remove-Item Env:ROOST_TEST
+
           & powershell -NoProfile -ExecutionPolicy Bypass -File $script -Update -NoStart -Dir $dir
           $v = (Get-Content (Join-Path $dir 'VERSION') -Raw).Trim()
           if ($v -ne $latest) { throw "after updating: $v, not $latest" }

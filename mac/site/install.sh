@@ -89,18 +89,23 @@ say "By installing Perch you agree to its terms of use: https://just-rice.github
 WORK="$(mktemp -d -t perch-install)"
 CLOSED=0 # 1: this script has closed Perch and not opened it again
 NEW=""
+WAS="" # the Perch that was running, which can be another than $DEST
 # However this ends (a full disk, a stopped script), a Perch that was running is opened again: nobody may be at this Mac, and
 # without it nobody can reach it.
 finish() {
-  rm -rf "$WORK"
-  [ -z "$NEW" ] || rm -rf "$NEW"
+  rm -rf "$WORK" || true # (each step on its own: a failing one would end this before Perch is opened)
+  [ -z "$NEW" ] || rm -rf "$NEW" || true
   if [ "$CLOSED" = 1 ] && [ "$OPEN" = 1 ]; then
     if [ ! -d "$DEST" ] && [ -d "$DEST.old" ]; then mv "$DEST.old" "$DEST" || true; fi
     open_perch || true
   fi
 }
 # Without this installer's own settings: `open` would pass them on to Perch, and to every update it runs.
-open_perch() { env -u PERCH_VERSION -u PERCH_RELEASES_API open "$DEST"; }
+open_perch() {
+  local app="$DEST"
+  if [ ! -d "$app" ] && [ -d "$WAS" ]; then app="$WAS"; fi
+  env -u PERCH_VERSION -u PERCH_RELEASES_API open "$app"
+}
 trap finish EXIT
 trap 'exit 143' TERM HUP
 trap 'exit 130' INT
@@ -135,7 +140,7 @@ DEST="$DEST_DIR/Perch.app"
 
 # Copied beside the old one while that still runs: the copying is the part that takes time and can fail, and a Mac whose update
 # was cut short in it was left without Perch (December 2026). What follows is two renames.
-find "$DEST_DIR" -maxdepth 1 -name 'Perch.app.new.*' -mmin +60 -exec rm -rf {} + 2>/dev/null || true # (left by one cut short)
+find "$DEST_DIR" -maxdepth 1 -name 'Perch.app.new.*' -cmin +60 -exec rm -rf {} + 2>/dev/null || true # (left by one cut short)
 NEW="$DEST.new.$$"
 ditto "$NEW_APP" "$NEW" || fail "couldn't copy Perch into $DEST_DIR. Is the disk full?"
 # Belt and braces: make sure nothing marked the copy as downloaded.
@@ -152,6 +157,8 @@ wait_for_exit() { # seconds
 }
 if perch_running; then
   say "Closing the running Perch…"
+  WAS="$(ps -o comm= -p "$(pgrep -a -x Perch | head -n 1)" 2>/dev/null || true)"
+  WAS="${WAS%/Contents/MacOS/Perch}"
   CLOSED=1
   # In the background: if macOS stops to ask whether this may control Perch, the steps below carry on regardless.
   osascript -e "tell application id \"$BUNDLE_ID\" to quit" >/dev/null 2>&1 &

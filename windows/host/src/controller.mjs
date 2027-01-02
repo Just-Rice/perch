@@ -451,6 +451,7 @@ export class Controller {
         break;
       }
       case 'lock':
+        if (this.locked && !ev.locked) this.lockDue = false; // somebody is at it
         this.locked = !!ev.locked;
         this.active?.sendStatus();
         break;
@@ -1005,21 +1006,32 @@ export class Controller {
 
   deviceRemove(id) {
     const d = this.store.findDevice(id);
-    const ok = this.store.removeDevice(id);
-    if (ok) {
+    const failed = this._unsaved(() => this.store.removeDevice(id));
+    if (d) {
       this.store.activity('device', `Removed ${d.label}`);
       this._endSessions(s => s.deviceId === id, 'removed');
     }
     this._changed();
-    return ok;
+    if (failed) throw failed;
+    return !!d;
+  }
+
+  // On a full disk what was changed holds from now on all the same (the sessions end), and is written down later; the owner is
+  // told at the end that it couldn't be saved. Returns that error, or null.
+  _unsaved(change) {
+    try { change(); return null; } catch (e) {
+      if (!e?.code) throw e; // not the disk: nothing was changed
+      return e;
+    }
   }
 
   devicesRemoveAll() {
     const n = this.store.devices.length;
-    this.store.removeAllDevices();
+    const failed = this._unsaved(() => this.store.removeAllDevices());
     if (n) this.store.activity('device', `Removed all ${n} devices`);
     this._endSessions(s => s.deviceId !== null, 'removed');
     this._changed();
+    if (failed) throw failed;
   }
 
   // --- sites this PC accepts sign-ins from ---
@@ -1050,17 +1062,18 @@ export class Controller {
   siteRemove(origin) {
     const site = this.auth.siteFor(origin);
     if (!site || site.builtIn) throw new Error('That site can’t be removed.');
-    this.store.removeSite(origin);
+    let failed = this._unsaved(() => this.store.removeSite(origin));
     const stillServed = new Set(this.auth.sites().map(x => x.rpId));
     const gone = this.store.devices.filter(d => !stillServed.has(this.auth.deviceRpId(d)));
     for (const d of gone) {
-      this.store.removeDevice(d.id);
+      failed = this._unsaved(() => this.store.removeDevice(d.id));
       this._endSessions(x => x.deviceId === d.id, 'removed');
     }
     if (this.auth.pairing?.site === origin) this.auth.cancelPairing();
     this.store.activity('settings', `Sign-ins are no longer accepted from ${origin}` +
       (gone.length ? ` (${gone.length} device${gone.length === 1 ? '' : 's'} paired there removed)` : ''));
     this._changed();
+    if (failed) throw failed;
     return { removedDevices: gone.length };
   }
 
@@ -1302,7 +1315,8 @@ export class Controller {
     }
     if (patch.backupOn === true && !s.config.backup.record) throw new Error('Choose a backup password first.');
     const before = { ...s.settings };
-    const after = s.updateSettings(patch);
+    const failed = this._unsaved(() => s.updateSettings(patch));
+    const after = s.settings;
     if (after.paused !== before.paused) {
       s.activity('settings', after.paused ? 'Paused: nobody can connect' : 'Resumed');
       if (after.paused) this._endSessions(() => true, 'paused');
@@ -1334,6 +1348,7 @@ export class Controller {
         : 'Automatic updates turned off');
     }
     this._changed();
+    if (failed) throw failed;
     return { ...after };
   }
 
@@ -1535,10 +1550,10 @@ export class Controller {
     this.workerRelay.keepPick().catch(() => {});
     const why = this.store.unsaved;
     if (why) {
-      this.store.note();
       if (why !== this.saidUnsaved) this.log.warn(`what changed can't be saved for now: ${why}`);
-      this.saidUnsaved = why;
+      this.store.note();
     }
+    this.saidUnsaved = why;
     if (this.updater?.checkForUpdate && !this.config.test && this.lastUpdateCheckAt !== null &&
         t - this.lastUpdateCheckAt >= (this.store.settings.autoUpdate ? AUTO_UPDATE_CHECK_EVERY_MS : UPDATE_CHECK_EVERY_MS)) {
       await this.checkForUpdates().catch(() => {});

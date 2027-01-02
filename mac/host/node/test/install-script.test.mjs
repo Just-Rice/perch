@@ -74,7 +74,7 @@ async function update(t, faulty = {}) {
     pgrep: '[ -e "$RUNNING" ]', pkill: 'rm -f "$RUNNING"',
     osascript: `echo "quit beside $(ls "$APPS" | sed 's/[.][0-9]*$//' | tr '\\n' ' ')" >> "$SAID"; rm -f "$RUNNING"`,
     open: `echo "open ${version}" >> "$SAID"; touch "$RUNNING"`,
-    ditto: '/usr/bin/ditto "$@"', mv: '/bin/mv "$@"',
+    ditto: '/usr/bin/ditto "$@"', mv: '/bin/mv "$@"', rm: '/bin/rm "$@"',
   };
   for (const [name, body] of Object.entries(commands)) {
     writeFileSync(join(bin, name), `#!/bin/bash\n${faulty[name] ?? ''}\n${body}\n`);
@@ -108,6 +108,9 @@ test('an update that fails or is stopped leaves a whole Perch, and it runs', { s
   // The new one can't be put in its place.
   const failed = await update(t, { mv: 'case "$1" in *.new.*) exit 1;; esac' });
   assert.deepEqual(failed, { ...old, code: 1, said: [failed.said[0], 'open 1'] });
+  // And its own clean-up fails as well (a disk so full that nothing can be removed).
+  const both = await update(t, { mv: 'case "$1" in *.new.*) exit 1;; esac', rm: 'case "$2" in */perch-install.*) /bin/rm "$@"; exit 1;; esac' });
+  assert.deepEqual(both, { ...old, code: both.code, said: [both.said[0], 'open 1'] });
   // Stopped between the two.
   const stopped = await update(t, { mv: 'case "$1" in *.new.*) kill -TERM $PPID; exit 1;; esac' });
   assert.deepEqual(stopped, { ...old, code: stopped.code, said: [stopped.said[0], 'open 1'] });
@@ -115,7 +118,7 @@ test('an update that fails or is stopped leaves a whole Perch, and it runs', { s
 });
 
 test('the installer opens Perch without its own settings, so they never reach Perch or its updates', () => {
-  const opens = readFileSync(SCRIPT, 'utf8').split('\n').filter(l => /^\s*[^#]*\bopen "\$DEST"/.test(l));
+  const opens = readFileSync(SCRIPT, 'utf8').split('\n').filter(l => /^\s*[^#]*\bopen "\$app"/.test(l));
   assert.equal(opens.length, 1);
-  assert.match(opens[0], /env -u PERCH_VERSION -u PERCH_RELEASES_API open "\$DEST"/);
+  assert.match(opens[0], /env -u PERCH_VERSION -u PERCH_RELEASES_API open "\$app"/);
 });

@@ -130,6 +130,7 @@ pub fn run(mut o: Options) -> i32 {
     let (tx, rx) = mpsc::channel::<AppMsg>();
     let _ = TX.set(tx.clone());
     let ui = !o.no_ui;
+    let real = App::system_changes_allowed(&o);
     let (ready_tx, ready_rx) = mpsc::channel();
     let ui_thread_id = unsafe { windows::Win32::System::Threading::GetCurrentThreadId() };
     // The controller runs on its own thread; this one keeps the message loop.
@@ -138,7 +139,7 @@ pub fn run(mut o: Options) -> i32 {
         let since = std::time::Instant::now();
         // A panic in here (log.rs writes it down) left the tray icon with nothing behind it, and that kept a fresh start out.
         let code = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| App::new(o, tx, rx, Pc).run())).unwrap_or_else(|_| {
-            if since.elapsed() > RELAUNCH_AFTER {
+            if real && since.elapsed() > RELAUNCH_AFTER {
                 info!("starting Roost again");
                 if let Err(e) = super::relaunch_after_exit() { warn!("could not start Roost again: {e}"); }
             }

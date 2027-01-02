@@ -193,14 +193,17 @@ export class Store {
   }
 
   save() {
-    writeAtomic(this.path, JSON.stringify(this.config, null, 2));
+    try { writeAtomic(this.path, JSON.stringify(this.config, null, 2)); } catch (e) {
+      this.unsaved = e?.message ?? String(e); // (written later: a removed device must not come back)
+      throw e;
+    }
     this.unsaved = null;
   }
 
   // For what this PC writes down by itself (who signed in and when, the activity, the limits): on a full disk it is kept in
   // memory and written later (controller.mjs tick). It threw, so the right passkey was refused, and a session's end stopped halfway.
   note() {
-    try { this.save(); } catch (e) { this.unsaved = e?.message ?? String(e); }
+    try { this.save(); } catch {}
   }
 
   async saveSecrets() {

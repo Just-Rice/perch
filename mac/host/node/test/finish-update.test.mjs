@@ -2,7 +2,7 @@
 // that are gone, and can't show the screen), automatic updates, and keeping a Mac's own relay as a sign-in site.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Store } from '../src/store.mjs';
@@ -292,4 +292,30 @@ test('a newer copy already on disk: the viewer is offered a restart, but only in
   assert.deepEqual(s.commands, []);
   r.done();
   s.done();
+});
+
+test('a full disk: a removed device and a pause end the sessions all the same, and are written down later', async () => {
+  const r = await rig();
+  const ended = [];
+  const session = (deviceId) => ({ deviceId, label: deviceId, end(reason) { ended.push([deviceId, reason]); r.c.sessions.delete(this); } });
+  const full = Object.assign(new Error('ENOSPC: no space left on device'), { code: 'ENOSPC' });
+  let fails = true;
+  const save = r.store.save;
+  // (As save() does when the file can't be written.)
+  r.store.save = function () { if (fails) { this.unsaved = full.message; throw full; } save.call(this); };
+  try {
+    fails = false;
+    for (const id of ['lost', 'mine']) r.store.addDevice({ id, publicKey: 'pk', counter: 0, label: id });
+    fails = true;
+    for (const id of ['lost', 'mine']) r.c.sessions.add(session(id));
+    assert.throws(() => r.c.deviceRemove('lost'), /ENOSPC/);
+    assert.deepEqual(ended, [['lost', 'removed']]);
+    await assert.rejects(r.c.updateSettings({ paused: true }), /ENOSPC/);
+    assert.deepEqual(ended.at(-1), ['mine', 'paused']);
+    await assert.rejects(r.c.updateSettings({ nonsense: 1 }), /no setting/);
+    fails = false;
+    await r.c.tick();
+    const saved = JSON.parse(readFileSync(r.store.path, 'utf8'));
+    assert.deepEqual([saved.devices.map(d => d.id), saved.settings.paused], [['mine'], true]);
+  } finally { r.done(); }
 });

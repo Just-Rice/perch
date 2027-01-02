@@ -136,7 +136,8 @@ export function installUpdate(options) {
   const env = { ...process.env };
   delete env.PERCH_VERSION;
   delete env.PERCH_RELEASES_API;
-  const child = spawnImpl('/bin/bash', ['-c', INSTALL_COMMAND], { detached: true, stdio: 'ignore', cwd: '/', env });
+  // (pipefail: with no network curl fails, and bash, given nothing to run, said all was well.)
+  const child = spawnImpl('/bin/bash', ['-c', `set -o pipefail; ${INSTALL_COMMAND}`], { detached: true, stdio: 'ignore', cwd: '/', env });
   child.on?.('error', (e) => { log(`updater: couldn't start the update (${e.message})`); ended(null); });
   child.on?.('exit', code => ended(code)); // (only when it failed: otherwise it closes this Perch first)
   child.unref();

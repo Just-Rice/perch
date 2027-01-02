@@ -878,8 +878,11 @@ mod pointer_tests {
         let (mut g, mut same) = (GdiSource::new(rect), I420::new(240, 120));
         g.configure(Some(on_it), 240, 120);
         assert!(g.next(&mut same, Duration::from_millis(50)).unwrap());
-        let off = pic.y.iter().zip(&same.y).filter(|(a, b)| a.abs_diff(**b) > 24).count() * 100 / pic.y.len();
+        let differs = |a: &I420| a.y.iter().zip(&same.y).filter(|(a, b)| a.abs_diff(**b) > 24).count() * 100 / a.y.len();
+        let (off, gone) = (differs(&pic), differs(&shot));
         unsafe { let _ = DestroyWindow(win); }
+        // (What is behind it could look like it: then this says nothing.)
+        println!("0 beside: {gone}% of it changed meanwhile{}", if gone < 20 { ", too little to tell" } else { "" });
         println!("0 beside: 20 changes, {with} pictures of the window that changed, {without} of the one beside it; then {off}% differs");
         assert!(with >= 10 && without <= with / 3, "{with} and {without}");
         assert!(off < 2, "what changed meanwhile is missing: {off}%");

@@ -3,7 +3,7 @@
 use crate::keymap::Key;
 use crate::planner::{Button, Planned, Touch};
 use windows::Win32::UI::Input::KeyboardAndMouse::*;
-use windows::Win32::UI::WindowsAndMessaging::{GetCursorInfo, GetSystemMetrics, CURSORINFO, CURSOR_SHOWING, SM_CXVIRTUALSCREEN, SM_CYVIRTUALSCREEN, SM_XVIRTUALSCREEN, SM_YVIRTUALSCREEN};
+use windows::Win32::UI::WindowsAndMessaging::{GetCursorInfo, GetForegroundWindow, GetSystemMetrics, GetWindowThreadProcessId, CURSORINFO, CURSOR_SHOWING, SM_CXVIRTUALSCREEN, SM_CYVIRTUALSCREEN, SM_XVIRTUALSCREEN, SM_YVIRTUALSCREEN};
 
 /// "ROOST" in the low bytes.
 pub const ROOST_MARK: usize = 0x524F_4F53;
@@ -14,6 +14,37 @@ fn mouse(flags: MOUSE_EVENT_FLAGS, dx: i32, dy: i32, data: i32) -> INPUT {
 
 fn key(vk: u16, scan: u16, flags: KEYBD_EVENT_FLAGS) -> INPUT {
     INPUT { r#type: INPUT_KEYBOARD, Anonymous: INPUT_0 { ki: KEYBDINPUT { wVk: VIRTUAL_KEY(vk), wScan: scan, dwFlags: flags, time: 0, dwExtraInfo: ROOST_MARK } } }
+}
+
+/// Where the keyboard layout of the window in front has a letter.
+pub fn letter_key(c: char) -> Option<Key> {
+    unsafe { letter_key_in(c, GetKeyboardLayout(GetWindowThreadProcessId(GetForegroundWindow(), None))) }
+}
+
+fn letter_key_in(c: char, layout: HKL) -> Option<Key> {
+    let vk = unsafe { VkKeyScanExW(c as u16, layout) };
+    if vk == -1 || (vk >> 8) != 0 { return None; } // (no such letter, or only with Shift or AltGr)
+    let code = unsafe { MapVirtualKeyExW((vk & 0xFF) as u32, MAPVK_VK_TO_VSC_EX, Some(layout)) };
+    (1..=0xFF).contains(&code).then_some(Key::Scan { code: code as u16, ext: false })
+}
+
+#[cfg(test)]
+mod layout_tests {
+    use super::*;
+    use windows::core::w;
+
+    #[test]
+    fn letters_are_found_where_the_layout_has_them() {
+        let at = |c, l| match letter_key_in(c, l) { Some(Key::Scan { code, .. }) => code, _ => 0 };
+        unsafe {
+            let french = LoadKeyboardLayoutW(w!("0000040c"), KLF_NOTELLSHELL).unwrap();
+            assert_eq!((at('a', french), at('q', french), at('w', french), at('z', french), at('c', french)), (0x10, 0x1E, 0x2C, 0x11, 0x2E));
+            let german = LoadKeyboardLayoutW(w!("00000407"), KLF_NOTELLSHELL).unwrap();
+            assert_eq!((at('z', german), at('y', german)), (0x15, 0x2C));
+            let us = LoadKeyboardLayoutW(w!("00000409"), KLF_NOTELLSHELL).unwrap();
+            assert_eq!((at('a', us), at('z', us)), (0x1E, 0x2C));
+        }
+    }
 }
 
 /// A pixel of the virtual desktop in SendInput's 0–65535 absolute coordinates.

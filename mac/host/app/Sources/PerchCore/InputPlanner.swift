@@ -139,6 +139,9 @@ public final class InputPlanner {
     public static let maxText = 256
     public static let maxClicks = 10
 
+    /// Where the keyboard layout in use has each letter (KeyLayout), for shortcuts that mean the letter ("l").
+    public var letterKeys: [String: UInt16] = [:]
+
     public init(bounds: CGRect) { self.bounds = bounds }
 
     public var isHoldingAnything: Bool { !heldButtons.isEmpty || !heldKeys.isEmpty || pinching }
@@ -283,7 +286,8 @@ public final class InputPlanner {
     private func planKey(_ msg: [String: Any]) -> [PlannedEvent] {
         guard let code = JSONValue.string(msg["c"]), let down = JSONValue.bool(msg["d"]) else { return [] }
         modifierFlags = EventFlags.from(bitmask: JSONValue.int(msg["m"]) ?? 0)
-        guard let k = KeyMap.keyCode(for: code) else {
+        let letter = JSONValue.int(msg["l"]) == 1 ? letterKeys[(JSONValue.string(msg["k"]) ?? "").lowercased()] : nil
+        guard let k = letter ?? KeyMap.keyCode(for: code) else {
             // A key with no US position (some layouts' extra keys, or a code the browser left empty): type the
             // character it produced instead.
             if down, let key = JSONValue.string(msg["k"]), key.count == 1,

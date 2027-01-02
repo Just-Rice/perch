@@ -1,7 +1,7 @@
 // After a viewer clicks or taps, is the Mac now waiting for typing? Asked through Accessibility (which Perch holds
 // for input anyway), so a phone can bring up its keyboard by itself when a text box was tapped. Only yes/no leaves
 // the Mac (and whether it is a password box); never the text, the app or where the box is.
-import Foundation
+import AppKit
 import ApplicationServices
 
 enum TextFocus {
@@ -23,6 +23,13 @@ enum TextFocus {
         var value: CFTypeRef?
         guard AXUIElementCopyAttributeValue(system, kAXFocusedUIElementAttribute as CFString, &value) == .success,
               let v = value, CFGetTypeID(v) == AXUIElementGetTypeID() else {
+            // Chrome names nothing until somebody has asked what the app itself is; then it does by the next look, a third of a
+            // second later (InputHandler). That makes it work harder from then on, so it isn't asked sooner than needed.
+            if let app = NSWorkspace.shared.frontmostApplication {
+                let front = AXUIElementCreateApplication(app.processIdentifier)
+                AXUIElementSetMessagingTimeout(front, 0.3)
+                _ = string(front, kAXRoleAttribute)
+            }
             return Answer(editable: false, secure: false)
         }
         let el = v as! AXUIElement

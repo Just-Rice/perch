@@ -752,6 +752,7 @@ test('clipboard images both ways in pieces, and what is copied on the Mac comes 
   // Copied on the Mac: nothing comes until the viewer asks for it, then it comes by itself, pieces first.
   app.clipboard = 'copied on the Mac';
   app.event({ e: 'clipboard-changed' });
+  await sleep(300); // (they come by different ways: on a busy machine the second was there first, and this copy counted)
   v.send({ t: 'clip-sync', on: true });
   await new Promise(r => setTimeout(r, 50));
   app.event({ e: 'clipboard-changed' });

@@ -102,7 +102,7 @@ test('pinch → local zoom around the fingers, not a scroll', () => {
   const zooms = out.filter(a => a.a === 'zoom');
   assert.ok(zooms.length >= 1, JSON.stringify(out));
   const factor = zooms.reduce((f, a) => f * a.factor, 1);
-  assert.ok(Math.abs(factor - 1.4) < 1e-9, `zoomed by ${factor}`);
+  assert.ok(Math.abs(factor - 140 / (100 + TOUCH.PINCH_PX)) < 1e-9, `zoomed by ${factor}: from where it was told apart, no jump`);
   assert.deepEqual([zooms.at(-1).cx, zooms.at(-1).cy], [150, 300]);
   assert.ok(!out.some(a => a.a === 'scroll'));
 });
@@ -196,7 +196,7 @@ test('a pinch with the thumb kept still is a pinch', () => {
   ]);
   const zooms = out.filter(a => a.a === 'zoom');
   assert.ok(zooms.length >= 1 && !out.some(a => a.a === 'scroll'), JSON.stringify(out));
-  assert.ok(Math.abs(zooms.reduce((f, a) => f * a.factor, 1) - 2) < 1e-9, 'gap 60 → 120 px');
+  assert.ok(Math.abs(zooms.reduce((f, a) => f * a.factor, 1) - 120 / (60 + TOUCH.PINCH_PX)) < 1e-9, 'gap 60 → 120 px');
 });
 
 // --- flicks ---
@@ -284,4 +284,102 @@ test('a picture that fills a phone held sideways: two fingers slide it to its ed
   p._scrollTouch(0, 50, { x: 400, y: 200 });
   p._scrollTouch(0, 50, { x: 400, y: 200 }, true);
   assert.deepEqual(sent.slice(1).map(m => m.dy), [50, 50], 'from the edge on, all of it scrolls, the glide too');
+});
+
+// --- touchpad mode: a finger moves the computer's pointer ---
+
+// One finger, `px` to the right in `ms`, starting and ending slowly, a report every 16 ms; first `held` ms at rest, rolling a little as it lands.
+function slow(px, ms, held = 0) {
+  const g = new TouchGestures(), out = [...g.down(1, 100, 100, 0)], at = 1000;
+  if (held) out.push(...g.move(1, 103, 102, 40), ...g.move(1, 104, 101, held));
+  for (let t = 16; t <= ms; t += 16) {
+    if (g.nextTimer() !== null && g.nextTimer() <= held + t) out.push(...g.tick(g.nextTimer()));
+    const s = t / ms;
+    out.push(...g.move(1, 100 + px * s * s * (3 - 2 * s), 100, held + t));
+  }
+  out.push(...g.up(1, 100 + px, 100, held + ms + at));
+  return [...new Set(out.map(a => a.a + (a.b ?? '')))].join(' ');
+}
+
+test('a finger that starts slowly moves the pointer: it neither drags nor right-clicks', () => {
+  for (const [px, ms] of [[20, 400], [30, 800], [60, 900], [100, 1000], [150, 1500], [300, 2000], [60, 1400]]) assert.equal(slow(px, ms), 'move', `${px} px in ${ms} ms`);
+  for (const held of [280, 350, 500]) assert.equal(slow(120, 400, held), 'down0 drag up0', `held ${held} ms first`);
+});
+
+// A phone held sideways (844 x 390) in touchpad mode, the picture 1280 x 832 filling it (548.6 tall) or zoomed.
+async function phone({ last = { x: 0.5, y: 0.5 }, view = { scale: 1, x: 0, y: 0 }, pan = { x: 0.5, y: 0.5 }, shape = 'fill' } = {}) {
+  const { PointerInput } = await import('../../site/js/viewer/pointer.js');
+  const { fromDisplay } = await import('../../site/js/viewer/coords.js');
+  globalThis.document ??= { hidden: false };
+  const box = { left: 0, top: 0, width: 844, height: 390 }, s = { view, pan, sent: [], moved: [] }, clamp = v => Math.min(1, Math.max(0, v));
+  const p = s.p = new PointerInput({ surface: { getBoundingClientRect: () => box, focus() {}, setPointerCapture() {} }, video: { videoWidth: 1280, videoHeight: 832 },
+    view: { get: () => s.view, set: v => { s.view = v; } }, size: () => [1280, 832], touchpad: () => true,
+    layout: { get: () => ({ shape, pan: s.pan }), pan: q => { s.pan = { x: clamp(q.x), y: clamp(q.y) }; } },
+    session: { sendInput: m => s.sent.push(m), sendPointer: m => s.moved.push(m) } });
+  p._schedule = () => { const m = p.wheel.take(); if (m) s.sent.push(m); };
+  p.last = last;
+  s.at = () => fromDisplay(p.last.x, p.last.y, box, 1280, 832, s.view, { shape, pan: s.pan });
+  s.seen = () => { const a = s.at(); return a.x >= 0 && a.x <= 844 && a.y >= 0 && a.y <= 390; };
+  s.touch = (kind, id, x, y, t) => p._touch(kind, { pointerId: id, clientX: x, clientY: y, timeStamp: t, preventDefault() {} });
+  return s;
+}
+
+test('two fingers that slide the picture take the pointer along: a tap and a scroll go where it can be seen', async () => {
+  const s = await phone({ last: { x: 0.5, y: 0.1 } });
+  s.p._scrollTouch(0, 79, { x: 400, y: 200 });
+  s.p._flushMove();
+  assert.ok(s.seen() && s.p.last.x === 0.5, JSON.stringify([s.at(), s.p.last]));
+  assert.deepEqual([s.moved.at(-1).x, s.moved.at(-1).y], [s.p.last.x, s.p.last.y], 'the computer knows');
+  s.p._scrollTouch(0, 40, { x: 400, y: 200 });
+  assert.equal(s.sent.at(-1).y, s.p.last.y);
+  // The first touch after it: the picture moves with the pointer, without a jump.
+  const before = s.pan.y;
+  s.touch('down', 1, 300, 200, 5000); s.touch('move', 1, 300, 206, 5016); s.touch('move', 1, 300, 212, 5032);
+  assert.ok(Math.abs(s.pan.y - before) < 0.03, `${before} -> ${s.pan.y}`);
+  s.p.detach();
+});
+
+test('zoomed in: the pointer stays in view, whichever of the two moves', async () => {
+  const s = await phone({ shape: 'fit', last: { x: 0.1, y: 0.2 } });
+  s.p._run([{ a: 'zoom', factor: 2.5, cx: 700, cy: 300 }]);
+  assert.ok(s.seen(), 'after the zoom ' + JSON.stringify(s.at()));
+  const x = s.view.x;
+  s.p._run([{ a: 'pan', dx: 300, dy: 0 }, { a: 'pan', dx: -500, dy: -100 }]);
+  assert.ok(s.seen() && s.view.x !== x, 'after moving the picture');
+  s.p.finger = { x: 0, y: 0 };
+  for (let i = 1; i <= 40; i++) { s.p._run([{ a: 'move', x: i * 20, y: 0 }]); assert.ok(s.seen(), `move ${i}: ${JSON.stringify(s.at())}`); }
+  assert.ok(s.p.last.x > 0.9, 'and gets everywhere');
+  s.p.last = { x: 0.02, y: 0.02 };
+  s.p.placed({ x: 0.02, y: 0.02 });
+  assert.ok(s.seen(), 'moved by the computer itself');
+  s.p.detach();
+});
+
+test('the pointer reaches every edge of the screen, and is left alone at one that shows', async () => {
+  const s = await phone({ last: { x: 0.5, y: 0 }, pan: { x: 0.5, y: 0 } });
+  s.p._run([{ a: 'pan', dx: 0, dy: 5 }]);
+  assert.equal(s.p.last.y, 0, 'the menu bar');
+  s.p.finger = { x: 0, y: 0 };
+  s.p._run([{ a: 'move', x: 0, y: 900 }]);
+  assert.deepEqual([s.p.last.y, s.pan.y], [1, 1]);
+  s.p.detach();
+});
+
+test('the pointer starts from where the finger began to count as moving: no first jump', async () => {
+  const s = await phone();
+  s.touch('down', 1, 300, 200, 1000);
+  for (let i = 1; i <= 12; i++) s.touch('move', 1, 300 + i, 200, 1000 + i * 16);
+  assert.ok(s.p.last.x > 0.5 && (s.p.last.x - 0.5) * 844 < 4, `${(s.p.last.x - 0.5) * 844} px`);
+  s.p.detach();
+});
+
+test('a flick that slid the picture to its edge and went on scrolling glides; one that only got there does not', async () => {
+  for (const [far, glides] of [[200, true], [100, false]]) {
+    const s = await phone();
+    for (let i = 0; i < far; i += 10) s.p._scrollTouch(0, 10, { x: 400, y: 200 });
+    const n = s.sent.length;
+    s.p._scrollTouch(0, 50, { x: 400, y: 200 }, true);
+    assert.equal(s.sent.length > n, glides, `${far} px, the edge after 79`);
+    s.p.detach();
+  }
 });

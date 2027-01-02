@@ -92,7 +92,8 @@ function Install-Roost {
   # counts too.
   function Get-RoostProcesses([string]$Folder) {
     $prefix = $Folder.TrimEnd('\') + '\'
-    foreach ($p in @(Get-Process -Name roost -ErrorAction SilentlyContinue)) {
+    $mine = (Get-Process -Id $PID).SessionId # (not the Roost of somebody else signed in to this PC)
+    foreach ($p in @(Get-Process -Name roost -ErrorAction SilentlyContinue | Where-Object { $_.SessionId -eq $mine })) {
       $path = $null
       try { $path = $p.Path } catch { }
       if (-not $path -or $path.StartsWith($prefix, [StringComparison]::OrdinalIgnoreCase)) { $p }
@@ -130,6 +131,16 @@ function Install-Roost {
     try { Set-Content -LiteralPath (Join-Path $env:LOCALAPPDATA 'Roost\update-ready.txt') -Value $Version -Encoding UTF8 } catch { }
   }
 
+  # Renames a folder, whole or not at all. Move-Item, when a file in it is held open, goes on file by file: it left
+  # half a Roost, without roost.exe (January 2027). An antivirus lets go after a moment, so it is tried for a while.
+  function Rename-Folder([string]$From, [string]$To) {
+    for ($i = 0; ; $i++) {
+      try { [IO.Directory]::Move($From, $To); return } catch {
+        if ($i -ge 20) { throw }
+        Start-Sleep -Milliseconds 250
+      }
+    }
+  }
   function Start-Roost([string]$Exe, [bool]$Quiet) {
     if (Test-RoostTask) {
       # Through its task, so it runs as administrator again, as it did before (no UAC prompt: the task was
@@ -141,6 +152,7 @@ function Install-Roost {
     else { Start-Process -FilePath $Exe -WorkingDirectory $folder }
   }
 
+  $RoostFiles = @('host', 'node', 'install.ps1', 'uninstall.ps1', 'VERSION', 'LICENSE', 'NOTICE', 'THIRD_PARTY.md', 'unins000.exe', 'unins000.dat')
   $reopen = $false # Roost was running and hasn't been started again
   $work = $null
   $stage = $null
@@ -290,13 +302,16 @@ function Install-Roost {
     $parent = Split-Path -Parent $dest
     if (-not $parent) { Fail "$dest is a whole drive. Choose a folder for Roost instead." }
     # Never throw away a folder that holds something else: -Dir must name a new, empty or earlier Roost folder.
+    # (What a failed update of a version before 0.3.30 left has no roost.exe but only Roost's own files: that is repaired.)
     if ((Test-Path -LiteralPath $dest) -and -not (Test-Path -LiteralPath (Join-Path $dest 'roost.exe')) -and
-        @(Get-ChildItem -LiteralPath $dest -Force).Count -gt 0) {
+        @(Get-ChildItem -LiteralPath $dest -Force | Where-Object { $RoostFiles -notcontains $_.Name }).Count -gt 0) {
       Fail "$dest already has other files in it. Choose an empty folder for Roost."
     }
     New-Item -ItemType Directory -Path $parent -Force | Out-Null
     $stage = $dest + '.new'
     $old = $dest + '.old'
+    # An install cut short between its two renames: the old Roost is put back first.
+    if (-not (Test-Path -LiteralPath $dest) -and (Test-Path -LiteralPath (Join-Path $old 'roost.exe'))) { Rename-Folder $old $dest }
     if (Test-Path -LiteralPath $stage) { Remove-Item -LiteralPath $stage -Recurse -Force }
     try { Expand-Archive -LiteralPath $zip -DestinationPath $stage -Force } catch {
       Fail "couldn't unpack the download into $parent."
@@ -345,16 +360,16 @@ function Install-Roost {
     if (Test-Path -LiteralPath $old) { Remove-Item -LiteralPath $old -Recurse -Force -ErrorAction SilentlyContinue }
     if (Test-Path -LiteralPath $old) { Fail "couldn't remove $old, left from an earlier install. Delete it, then try again." }
     if (Test-Path -LiteralPath $dest) {
-      try { Move-Item -LiteralPath $dest -Destination $old } catch {
+      try { Rename-Folder $dest $old } catch {
         Remove-Item -LiteralPath $stage -Recurse -Force -ErrorAction SilentlyContinue
         Fail "couldn't replace $dest. Is a file in it still open? Close Roost, then try again."
       }
     }
     try {
-      Move-Item -LiteralPath $root -Destination $dest
+      Rename-Folder $root $dest
     } catch {
       if ((Test-Path -LiteralPath $old) -and -not (Test-Path -LiteralPath $dest)) {
-        Move-Item -LiteralPath $old -Destination $dest -ErrorAction SilentlyContinue
+        try { Rename-Folder $old $dest } catch { } # (tried once more below)
       }
       Remove-Item -LiteralPath $stage -Recurse -Force -ErrorAction SilentlyContinue
       Fail "couldn't put Roost in $dest."
@@ -420,8 +435,7 @@ function Install-Roost {
     if ($reopen) {
       try {
         if (-not (Test-Path -LiteralPath $dest) -and (Test-Path -LiteralPath $old)) {
-          Start-Sleep -Seconds 2
-          Move-Item -LiteralPath $old -Destination $dest
+          Rename-Folder $old $dest
         }
         $exe = Join-Path $dest 'roost.exe'
         $up = @(Get-RoostProcesses $dest | Where-Object { $_.Name -eq 'roost' }).Count -gt 0

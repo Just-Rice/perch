@@ -111,6 +111,9 @@ test('a full disk: what is noted along the way is kept and written later; only w
     assert.match(a.unsaved, /EACCES/);
     assert.equal(a.findDevice('cred1').counter, 5);
     assert.throws(() => a.updateSettings({ idleMinutes: 5 }), /EACCES/);
+    assert.throws(() => a.addDevice({ id: 'cred2', publicKey: 'pk', counter: 0, label: 'Phone' }), /EACCES/);
+    await assert.rejects(a.setTotpSecret(new Uint8Array(20)), /EACCES/);
+    assert.deepEqual([a.devices.map(d => d.id), a.totpSecret], [['cred1'], null]);
     const again = await Store.open({ home, secrets: 'file' }); // (the helper restarted meanwhile)
     assert.deepEqual([again.hostId, again.findDevice('cred1').counter], [a.hostId, 0]);
   } finally { chmodSync(home, 0o700); }

@@ -1265,10 +1265,11 @@ export class Controller {
 
   async backupRemove() {
     if (this.store.config.backup.record) this.store.activity('settings', 'Backup password removed; backup sign-in is off');
-    this.store.setBackupRecord(null);
+    const failed = this._unsaved(() => this.store.setBackupRecord(null));
     this._endSessions(s => s.route === 'backup', 'removed');
     await this._applyListening();
     this._changed();
+    if (failed) throw failed;
   }
 
   async updateSettings(patch) {
@@ -1427,10 +1428,11 @@ export class Controller {
   async _rename(name) {
     const hadBackup = !!this.store.config.backup.record;
     this._endSessions(s => s.route === 'backup', 'removed');
-    this.store.setMacName(name);
+    const failed = this._unsaved(() => this.store.setMacName(name));
     this.store.activity('settings', `PC renamed to ${name}${hadBackup ? '; the backup password was removed' : ''}`);
     await this._applyListening();
     this._changed();
+    if (failed) throw failed;
     return name;
   }
 

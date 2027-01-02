@@ -312,6 +312,9 @@ test('a full disk: a removed device and a pause end the sessions all the same, a
     assert.deepEqual(ended, [['lost', 'removed']]);
     await assert.rejects(r.c.updateSettings({ paused: true }), /ENOSPC/);
     assert.deepEqual(ended.at(-1), ['mine', 'paused']);
+    r.c.sessions.add({ ...session('spare'), route: 'backup' });
+    await assert.rejects(r.c.backupRemove(), /ENOSPC/);
+    assert.deepEqual(ended.at(-1), ['spare', 'removed']);
     await assert.rejects(r.c.updateSettings({ nonsense: 1 }), /no setting/);
     fails = false;
     await r.c.tick();

@@ -242,8 +242,10 @@ export class Store {
   // --- authenticator app ---
   get totpSecret() { return this.secrets.totpSecret ? Buffer.from(fromB64url(this.secrets.totpSecret)) : null; }
   async setTotpSecret(bytes) {
+    const before = this.secrets.totpSecret;
     this.secrets.totpSecret = bytes ? toB64url(bytes) : null;
-    await this.saveSecrets();
+    // (Or its codes would work until the next start, and then only the old ones.)
+    try { await this.saveSecrets(); } catch (e) { this.secrets.totpSecret = before; throw e; }
     this.config.totp = { set: !!bytes, lastStep: -1, setAt: bytes ? new Date().toISOString() : null };
     this.save();
   }
@@ -296,9 +298,10 @@ export class Store {
   get devices() { return this.config.devices; }
   findDevice(id) { return this.config.devices.find(d => d.id === id) ?? null; }
   addDevice(dev) {
-    this.config.devices = this.config.devices.filter(d => d.id !== dev.id);
-    this.config.devices.push({ createdAt: new Date().toISOString(), lastUsedAt: null, ...dev });
-    this.save();
+    const before = this.config.devices;
+    this.config.devices = [...before.filter(d => d.id !== dev.id), { createdAt: new Date().toISOString(), lastUsedAt: null, ...dev }];
+    // (Its pairing is told that it failed: no device may be left behind that the owner never saw paired.)
+    try { this.save(); } catch (e) { this.config.devices = before; throw e; }
   }
   updateDevice(id, patch) {
     const d = this.findDevice(id);

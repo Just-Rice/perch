@@ -7,6 +7,7 @@
 //! so the viewer still hears it at full level. The volume is put back when the session ends.
 //!
 //! The viewer's microphone is played on a chosen output (AudioOut), by device id, or the default one.
+use crate::levels::Levels;
 use crate::system::{AudioCapture, AudioSink};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc;
@@ -51,47 +52,52 @@ pub fn speakers(level: f64) {
     let level = level.clamp(0.0, 1.0);
     let set = |v: &IAudioEndpointVolume, to: f32| unsafe { v.SetMasterVolumeLevelScalar(to, std::ptr::null()).is_ok() };
     if level >= 0.999 {
-        // (One unplugged meanwhile stays in the note, for the next start.)
-        let left: Vec<_> = down.1.drain(..).filter(|(_, v, was)| !set(&v.0, *was)).collect();
-        if down.0 < 0.999 { note_down(&left); }
+        // (One unplugged meanwhile stays in the note, until it is there again.)
+        if !down.1.is_empty() {
+            let mut noted = Levels::read(&note());
+            for (id, v, was) in down.1.drain(..) { if set(&v.0, was) { noted.put_back(&id); } }
+            save(noted);
+        }
         down.0 = 1.0;
         return;
     }
     down.0 = level;
     let wanted = endpoints(level > 0.0);
     // Back to how they were: those no longer meant (from silent to only quieter).
-    down.1.retain(|(id, v, was)| { let keep = wanted.iter().any(|w| w.0 == *id); if !keep && level > 0.0 { set(&v.0, *was); } keep || level <= 0.0 });
-    let mut new = false;
+    let mut noted: Option<Levels> = None;
+    down.1.retain(|(id, v, was)| {
+        let keep = level <= 0.0 || wanted.iter().any(|w| w.0 == *id);
+        if !keep && set(&v.0, *was) { noted.get_or_insert_with(|| Levels::read(&note())).put_back(id); }
+        keep
+    });
     for (id, v) in wanted {
         // One seen before may have been unplugged and back: the new control is the one that works.
         if let Some(d) = down.1.iter_mut().find(|d| d.0 == id) { d.1 = Volume(v); continue; }
         let was = unsafe { v.GetMasterVolumeLevelScalar() }.unwrap_or(1.0);
+        let was = noted.get_or_insert_with(|| Levels::read(&note())).down(&id, was);
         down.1.push((id, Volume(v), was));
-        new = true;
     }
     // Written down before it's done: Windows keeps the volume, so a PC switched off now would stay silent for good.
-    if new { note_down(&down.1); }
+    if let Some(n) = noted { save(n); }
     for (_, v, was) in &down.1 { set(&v.0, (*was as f64 * level) as f32); }
 }
 
 fn note() -> std::path::PathBuf { crate::options::paths::home().join("speakers.json") }
 
-fn note_down(down: &[(String, Volume, f32)]) {
-    if down.is_empty() { let _ = std::fs::remove_file(note()); return; }
-    let m: serde_json::Map<String, serde_json::Value> = down.iter().map(|(id, _, was)| (id.clone(), serde_json::json!(was))).collect();
-    let _ = std::fs::create_dir_all(crate::options::paths::home());
-    if let Err(e) = std::fs::write(note(), serde_json::Value::Object(m).to_string()) { warn!("the PC's volume could not be noted: {e}"); }
-}
+fn save(mut noted: Levels) { if let Err(e) = noted.save() { warn!("the PC's volume could not be noted: {e}"); } }
 
-/// At the start: outputs left turned down by a Roost that had no time to put them back (the PC was switched off).
+/// Outputs left turned down are put back: by a Roost that had no time to (the PC was switched off; at the start), or that were
+/// gone when the others were (whenever the outputs change). Not while they are meant to be down.
 pub fn speakers_recover() {
-    let Some(serde_json::Value::Object(mut m)) = std::fs::read(note()).ok().and_then(|b| serde_json::from_slice(&b).ok()) else { return };
+    if DOWN.lock().unwrap_or_else(|e| e.into_inner()).0 < 0.999 { return; }
+    let mut noted = Levels::read(&note());
+    if noted.is_empty() { return; }
     com();
     for (id, v) in endpoints(false) {
-        let Some(was) = m.get(&id).and_then(|w| w.as_f64()) else { continue };
-        if unsafe { v.SetMasterVolumeLevelScalar(was.clamp(0.0, 1.0) as f32, std::ptr::null()) }.is_ok() { m.remove(&id); }
+        let Some(was) = noted.noted(&id) else { continue };
+        if unsafe { v.SetMasterVolumeLevelScalar(was, std::ptr::null()) }.is_ok() { noted.put_back(&id); }
     }
-    if m.is_empty() { let _ = std::fs::remove_file(note()); } else { let _ = std::fs::write(note(), serde_json::Value::Object(m).to_string()); }
+    save(noted);
 }
 
 /// Outputs plugged in or chosen since then are turned down too. Called often, so it does nothing while nothing is down.
@@ -429,7 +435,8 @@ impl AudioOut {
                 *f.lock().unwrap() = Some(e);
             }
         }).map_err(|e| e.to_string())?;
-        ready_rx.recv_timeout(Duration::from_secs(5)).map_err(|_| "the sound output didn't start".to_string())??;
+        // (One that starts later than that ends at once: nobody would stop it.)
+        ready_rx.recv_timeout(Duration::from_secs(5)).map_err(|_| { stop.store(true, Ordering::Relaxed); "the sound output didn't start".to_string() })??;
         Ok(Self { tx, failed, stop })
     }
 
@@ -509,6 +516,9 @@ mod tests {
         assert!(look().iter().all(|v| *v == 0.0), "{:?}", look());
         // Switched off here: the next start puts them back.
         assert_eq!(note().exists(), !before.is_empty());
+        speakers_recover();
+        assert!(look().iter().all(|v| *v == 0.0), "not while they are to be silent");
+        *DOWN.lock().unwrap() = (1.0, vec![]);
         speakers_recover();
         assert!(look().iter().zip(&before).all(|(a, b)| (a - b).abs() < 0.01), "recovered: {before:?} then {:?}", look());
         speakers(0.5);

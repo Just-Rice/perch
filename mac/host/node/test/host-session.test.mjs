@@ -1998,7 +1998,7 @@ test('a relay path renewed again and again starts as fast as the first time', as
   const { BitrateController } = await import('../src/media.mjs'), { QUALITY } = await import('../../../site/js/shared/proto.js');
   let now = 0;
   const s = Object.assign(Object.create(Session.prototype), { state: 'ready', pathless: true, renewN: 1, _pathBack() {},
-    _startMedia() { s.media = { bitrate: new BitrateController({ preset: QUALITY.balanced, now: () => now, startAt: 3000 }) }; } });
+    _startMedia() { s.media = { bitrate: new BitrateController({ preset: QUALITY.balanced, now: () => now, startAt: 3000 }), get known() { return this.bitrate.known; } }; } });
   s._startMedia();
   const first = s.media.bitrate.target, starts = [];
   s.media.bitrate._set(QUALITY.balanced.kbps * 0.9);
@@ -2011,7 +2011,12 @@ test('a relay path renewed again and again starts as fast as the first time', as
   s.linkWas = 3300;
   assert.equal(await after({ room: 3300, target: 14000, byMemory: true }), QUALITY.balanced.kbps, 'better than it was remembered');
   for (let i = 0; i < 12; i++) assert.equal(await after({ target: 6000 }, 7), 3000, 'cut in the silence before it: carefully,');
-  assert.equal(s.linkWas, 14000, 'and what the link carried stays known');
+  assert.equal(s.media.bitrate.ceilingHinted, false, 'and free to find out that the link is good');
+  s.media = { bitrate: { lastDecrease: 7, known: { target: 300, room: 0, byMemory: false, cut: 7 } } };
+  s.pathless = true;
+  await s._onControlOpen();
+  assert.equal(s.linkWas, 14000, 'what the link carried stays known, also after one that never got a picture through');
+  assert.ok(await after({ target: 1000, cut: 5 }, 7) <= 1000, 'less than that is known: that');
 });
 
 test('a signed-in viewer whose path died gets a new one, and stays signed in', async (t) => {

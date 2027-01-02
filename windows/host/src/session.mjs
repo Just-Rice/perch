@@ -236,15 +236,16 @@ export class Session {
       // What the link carried when the viewer last had a picture: where it ran out, what it was cut to, or else the most so far. (By the
       // target at the end each new path began lower than the one before, cut once more in each silence: after a dozen on a 20 Mbit/s
       // link, 3 of 6 Mbit/s and 30 frames a second, for good; January 2027. A limit that was only a memory holds nothing back.)
-      const end = this.media.bitrate, { target, room, byMemory, cut } = this.media.known ?? end.known;
+      const { target, room, byMemory, cut } = this.media.known ?? { target: 0, room: 0, byMemory: false, cut: 0 }; // (none: it never had one)
       const was = this.linkWas = room > 0 && !byMemory ? room : cut ? target : Math.max(target, room, this.linkWas ?? 0);
-      // (Cut in the silence: the viewer may be on another network by now, so carefully at first, as with nothing known.)
-      const silent = end.lastDecrease !== cut;
-      this.log?.info(`the new path goes by ${Math.round(was)} kbit/s${silent ? ', carefully' : ''} (it was at ${target}${room > 0 ? `, limit ${room}${byMemory ? ' by memory' : ''}` : ''}${cut ? ', cut before' : ''})`);
+      // (Cut in the silence: the viewer may be on another network by now, so as with nothing known, unless that is more than is known.
+      // Said to the new sender as the link's limit, it kept the first pictures from showing a good link: 12 s to full speed, not 1.)
+      const silent = this.media.bitrate.lastDecrease !== cut;
+      this.log?.info(`the new path goes by ${Math.round(was)} kbit/s${silent ? ' at most' : ''} (it was at ${target}${room > 0 ? `, limit ${room}${byMemory ? ' by memory' : ''}` : ''}${cut ? ', cut before' : ''})`);
       this.pathless = false;
       this._startMedia();
       const b = this.media.bitrate;
-      if (was > 0) b.startFrom(Math.max(FLOOR_KBPS, Math.round(silent ? Math.min(was, b.preset.kbps - 1) : was)));
+      if (was > 0 && !(silent && was * 0.85 >= b.target)) b.startFrom(Math.max(FLOOR_KBPS, Math.round(was)));
       this._pathBack(this.renewN);
       return;
     }

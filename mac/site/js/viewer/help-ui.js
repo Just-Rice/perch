@@ -2,6 +2,7 @@
 // viewer/help.js, from the controls as they are now.
 import { deviceKind, helpSections, introCards, tipFor } from './help.js';
 import { icon } from '../ui/icons.js';
+import { forgets } from '../ui/prefs.js';
 
 const TIP_MS = 8000;
 
@@ -15,6 +16,8 @@ export class HelpUi {
     // Tests and the demo leave these out unless asked (?intro=1): they'd cover what a test taps.
     const env = viewer.env ?? {};
     this.quiet = !!(env.demo || env.test) && new URLSearchParams(location.search).get('intro') !== '1';
+    // Where nothing is remembered every time would be the first, however often they were skipped (January 2027): only when asked there.
+    this.quiet ||= forgets(viewer.prefs.storage);
   }
 
   wire() {

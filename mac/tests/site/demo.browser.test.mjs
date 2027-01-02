@@ -1793,6 +1793,9 @@ test('The first-run cards come up only the first time, also when they were never
   page = await open('intro-after-bar');
   await sleep(1200);
   assert.equal(await up(page), false, 'the bar chosen: still not a first time');
+  // Where nothing is remembered they don't come up by themselves at all: every time would be the first.
+  assert.deepEqual(await page.eval(`import('./js/viewer/help-ui.js').then(({ HelpUi }) => { const v = window.__perch.viewer;
+    return [v.prefs.storage, { memoryOnly: true }].map(storage => new HelpUi({ $: v.$, env: {}, prefs: { storage } }).quiet); })`), [false, true]);
   await page.eval(`localStorage.removeItem('perch.prefs.v1')`);
   await page.close();
   await older.close();

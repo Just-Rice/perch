@@ -3,7 +3,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { parsePairHash, makePairHash, parseUserHandle } from '../../site/js/ui/pairlink.js';
 import { MacStore, safeStorage, validMac, lastUsedText, MACS_KEY } from '../../site/js/ui/macs.js';
-import { Prefs, defaultPrefs, PREFS_KEY } from '../../site/js/ui/prefs.js';
+import { Prefs, defaultPrefs, forgets, PREFS_KEY } from '../../site/js/ui/prefs.js';
 import { toB64url, randomBytes } from '../../site/js/shared/bytes.js';
 
 const fill = (n, v) => new Uint8Array(n).fill(v);
@@ -231,6 +231,17 @@ test('what is shown once stays seen, whichever tab saves something next', () => 
   const blocked = new Prefs({ storage: memStorage({ throwOn: 'getset' }) });
   blocked.set('introSeen', ['phone']);
   assert.deepEqual(blocked.get('introSeen'), ['phone'], 'nothing can be saved: for this visit, then');
+});
+
+test('where nothing saved is there next time', () => {
+  const st = memStorage();
+  assert.equal(forgets(st, undefined), false, 'opened by itself, or a browser that does not say');
+  assert.equal(forgets(st, []), false);
+  assert.equal(forgets(st, ['https://launcher.example']), false);
+  assert.equal(forgets(st, ['null', 'https://launcher.example']), false, 'the page at the top is what storage goes by');
+  assert.equal(forgets(st, ['file://']), false, 'a local file holding Perch itself keeps its own');
+  assert.equal(forgets(st, ['https://just-rice.github.io', 'null']), true);
+  assert.equal(forgets(safeStorage(() => { throw new Error('blocked'); }), []), true);
 });
 
 test('sound switched off lasts for this visit only: it is never saved', () => {

@@ -14,7 +14,7 @@
 // 10-minute cache has run out, which for a page opened now and then it nearly always has (December 2026).
 const PAGES = {
   'connect.html': {
-    'version': '7d3d6cbef63877b7',
+    'version': '47026853986b7a04',
     'files': {
       'img/icon.svg': '14b1bcdbe68fe0be',
       'app.webmanifest': '5d92efbadc48abbe',
@@ -26,7 +26,7 @@ const PAGES = {
       'js/ui/app.js': '69466d1536ae091f',
       'js/ui/env.js': '37da3d0532bac448',
       'js/ui/macs.js': '5ff595a68454730b',
-      'js/ui/prefs.js': 'dc7f59535f507deb',
+      'js/ui/prefs.js': '1ff8c1a942cb4f1a',
       'js/ui/device.js': 'a12f18f9118a8f74',
       'js/ui/pairlink.js': '088cb3159ff28633',
       'js/ui/connection.js': 'f45e37c5fc4f6075',
@@ -75,7 +75,7 @@ const PAGES = {
       'js/viewer/bindings.js': '70146d10247752f6',
       'js/viewer/bar.js': '04e998ba4299c21e',
       'js/viewer/controls-editor.js': '5c00b011b1f8d0de',
-      'js/viewer/help-ui.js': 'cd7d6f4753f24588',
+      'js/viewer/help-ui.js': '30609b4e2df30bb3',
       'js/viewer/stats.js': '6c4931ee0ddb021a',
       'js/viewer/ownpointer.js': 'fd859c765ed1429a',
       'js/viewer/away.js': '8d2c131cfe335a47',

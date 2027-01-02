@@ -121,6 +121,12 @@ const ONCE = ['introSeen', 'tipsSeen'];
 const SIDEWAYS = '(pointer: coarse) and (orientation: landscape) and (min-width: 560px) and (max-width: 1000px) and (max-height: 500px)';
 export const sideways = () => !!globalThis.matchMedia?.(SIDEWAYS).matches;
 
+// Whether what is saved here is gone by the next visit: storage that can't be used, or a page with no address of its own around this
+// one (a blob: tab made by a launcher that is a local file), for which the browser makes up new, empty storage each time.
+export function forgets(storage, above = globalThis.location?.ancestorOrigins) {
+  return !!storage?.memoryOnly || (above?.length > 0 && above[above.length - 1] === 'null');
+}
+
 export class Prefs {
   constructor({ storage = safeStorage(), apple = false } = {}) {
     this.storage = storage;

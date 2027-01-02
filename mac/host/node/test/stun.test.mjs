@@ -55,3 +55,21 @@ test('no STUN server, or one given by address: nothing is looked up', async () =
     assert.equal(stun.iceServers(), iceServers);
   }
 });
+
+test('offers without an answer: the next wait little, and the other servers get their turn; one answer and all is as before', async () => {
+  const s = setup(), none = 'a=candidate:1 1 udp 1 192.0.2.9 5000 typ host', some = 'a=candidate:1 1 udp 1 203.0.113.5 5000 typ srflx raddr 0.0.0.0 rport 0';
+  const names = ICE_SERVERS.flatMap(x => x.urls), used = [];
+  assert.ok(names.length > 1);
+  await s.stun.refresh();
+  s.stun.offered(some);
+  assert.equal(s.stun.waitMs, 3000);
+  s.stun.offered(none); // the kept address may be dead: the same server by its name first
+  assert.equal(s.stun.waitMs, 500);
+  for (let i = 0; i <= names.length; i++) { used.push(first(s.stun.iceServers())); s.stun.kept = null; s.stun.offered(none); await s.stun.looking; s.stun.kept = null; }
+  assert.deepEqual(used, [...names, names[0]]);
+  s.stun.offered(some);
+  assert.equal(s.stun.waitMs, 3000);
+  const at = first(s.stun.iceServers());
+  s.stun.offered(some);
+  assert.equal(first(s.stun.iceServers()), at, 'the one that answers stays');
+});

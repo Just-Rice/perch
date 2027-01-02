@@ -233,10 +233,12 @@ export class Session {
 
   async _onControlOpen() {
     if (this.state === 'ready' && this.pathless) {
-      const target = this.media.bitrate.target;
+      // (What the link carried: where it last ran out, or else the most so far. By the target alone each new path began at 85% of the
+      // one before: after a dozen on a 20 Mbit/s link, 3 of 6 Mbit/s and 30 frames a second, for good; January 2027.)
+      const { room, target } = this.media.bitrate, was = this.linkWas = room > 0 ? room : Math.max(target || 0, this.linkWas ?? 0);
       this.pathless = false;
       this._startMedia();
-      if (target > 0) this.media.bitrate.startFrom(Math.max(FLOOR_KBPS, Math.round(target)));
+      if (was > 0) this.media.bitrate.startFrom(Math.max(FLOOR_KBPS, Math.round(was)));
       this._pathBack(this.renewN);
       return;
     }

@@ -2312,7 +2312,7 @@ export class MediaSender {
       // (Started small for a link that was poor last time: the size as well, not four to seven seconds into the session.)
       if (a.poorAt) { a.sized = t; this.onSlow(this.bitrate.target, true); }
       // (That is an answer. The first pictures, still being judged, took back what it gave: 2784 to 420, 0.4 s later.)
-      this.firsts = null;
+      this._firstsOver();
     }
     else a.wait = Math.min(AFRESH_MAX_MS, a.wait * 2);
   }
@@ -2534,10 +2534,15 @@ export class MediaSender {
   // scroll, and the scroll stood still for it for 0.3 s (three of four sessions, latency.bench.mjs with `dip`, 30 December 2026).
   _quicker(kbps) {
     const b = this.bitrate, before = b.target;
-    b.noteQuicker(kbps);
+    // (Cleared: what the first pictures said is answered too. With the next packet asked for again the same 5307 was read from them a second
+    // time, 62 ms after the link was found good: at 4246 for 3.3 s, at home, 1 January 2027.)
+    if (b.noteQuicker(kbps) && !b.ceiling) this._firstsOver();
     // (Later than that and in the middle of a scroll: once it has stopped, see ResolutionGovernor.update.)
     if (b.target > before && (this.now() - b.earlyAt < QUICKER_SOON_MS || this.sentKbps() < b.target * 0.4)) this.onSlow(b.target, true);
   }
+
+  // The first pictures are judged no more; the next that are asked about are a scroll's (_untried).
+  _firstsOver() { if (this.firsts) { this.firsts.at = -Infinity; this.firsts.out.clear(); } }
 
   // A whole new picture's echo: back within an empty round trip of its last packet, the link took it as fast as it went.
   _judgeSwift(e) {
@@ -2945,7 +2950,7 @@ export class MediaSender {
           this._judgeAsked();
           if (fractionLost !== null) this.bitrate.onReport({ fractionLost, rtt, late: this._echoesLate() });
           else this.bitrate.noteRtt(rtt);
-          this._tryAfresh(fractionLost);
+          this._tryAfresh(fractionLost ?? (this._quietAndWhole(r) ? 0 : null));
         }
       } else if (p.type === RtcpTransportLayerFeedback.type && p.feedback?.count === GenericNack.count) {
         if ((p.feedback.mediaSourceSsrc ?? this.video.ssrc) === this.video.ssrc) {
@@ -3020,6 +3025,13 @@ export class MediaSender {
     if (expected < LOSS_MIN_PACKETS || t - base.t < wait) return null;
     this.lossBase = { highest, lost, t };
     return Math.min(1, Math.max(0, (lost - base.lost) / expected));
+  }
+
+  // Too few packets to judge the loss by (a page being read: one or two small pictures a second), and for a second none of them went
+  // missing. Never said, a page read after a weak moment stayed small: each look at whether the link is back waited 25 to 50 s for 50 packets.
+  _quietAndWhole(r) {
+    const b = this.lossBase;
+    return !!b && !this.answered && !this.watch.eased && this.now() - b.t >= 1000 && r.highestSequence - b.highest < LOSS_MIN_PACKETS && (r.packetsLost << 8 >> 8) <= b.lost;
   }
 
   // What the browser's reports say arrived lately (packets received, at the size we have been sending them), in

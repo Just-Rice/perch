@@ -66,14 +66,15 @@ impl Page {
     pub fn forget(&mut self) { *self = Self::default(); }
 }
 
-/// For numbers that are as good as random already, which row() makes. (Its lowest bit is always set.)
+/// For numbers that are as good as random already, which row() makes. (The places it is put in go by the lowest bits and
+/// the highest seven: turned so that these are the best mixed ones, also of rows that differ in their last pixel only.)
 #[derive(Default)]
 struct AsItIs(u64);
 
 impl Hasher for AsItIs {
     fn finish(&self) -> u64 { self.0 }
     fn write(&mut self, _: &[u8]) { unreachable!("only for u64") }
-    fn write_u64(&mut self, v: u64) { self.0 = v.rotate_right(8); }
+    fn write_u64(&mut self, v: u64) { self.0 = v.rotate_right(18); }
 }
 
 /// One number for a row's pixels, 0 if they are all alike.

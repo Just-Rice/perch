@@ -834,7 +834,7 @@ mod pointer_tests {
     /// One window shown: what changes beside it makes no pictures, and is there when that is shown next.
     #[test]
     fn what_changes_beside_the_shown_window_makes_no_pictures() {
-        use windows::Win32::UI::WindowsAndMessaging::{CreateWindowExW, DestroyWindow, SetWindowTextW, WS_EX_TOPMOST, WS_POPUP, WS_VISIBLE};
+        use windows::Win32::UI::WindowsAndMessaging::{CreateWindowExW, DestroyWindow, MoveWindow, SetWindowTextW, WS_EX_TOPMOST, WS_POPUP, WS_VISIBLE};
         if std::env::var_os("CI").is_none() { return; }
         let _turn = super::super::the_screen();
         let main = super::super::displays().into_iter().find(|d| d.main).unwrap();
@@ -855,6 +855,9 @@ mod pointer_tests {
             }).count()
         };
         let (with, without) = (count(&mut d, on_it, &mut pic), count(&mut d, beside, &mut pic));
+        // Half of it goes while the other is shown.
+        unsafe { MoveWindow(win, rect.x as i32 + 40, rect.y as i32 + 40, 240, 60, true).unwrap(); }
+        for _ in 0..8 { let _ = d.next(&mut pic, Duration::from_millis(50)).unwrap(); }
         d.configure(Some(on_it), 240, 120);
         assert!(d.next(&mut pic, Duration::from_millis(50)).unwrap(), "shown at once");
         let (mut g, mut same) = (GdiSource::new(rect), I420::new(240, 120));

@@ -648,7 +648,7 @@ mod tests {
     #[test]
     fn the_faster_scaler_matches_the_reference_byte_for_byte() {
         for (sw, sh, w, h) in [(2560usize, 1440usize, 1920usize, 1080usize), (1920, 1080, 1280, 720), (3840, 2160, 1920, 1080), (3840, 2160, 1280, 720),
-            (3840, 2160, 640, 360), (2880, 1800, 1919, 1199), (37, 21, 20, 11), (37, 21, 36, 21), (9, 9, 3, 3), (5, 7, 8, 5), (3, 2, 1, 1), (40, 40, 3, 39)] {
+            (3840, 2160, 640, 360), (3840, 2160, 1600, 900), (2880, 1800, 1919, 1199), (37, 21, 20, 11), (37, 21, 36, 21), (9, 9, 3, 3), (5, 7, 8, 5), (3, 2, 1, 1), (40, 40, 3, 39)] {
             let stride = sw * 4 + 12;
             let mut data: Vec<u8> = (0..stride * sh).map(|i| ((i * 2654435761usize) >> 13) as u8).collect();
             // Some of it black and white, where rounding would go over.

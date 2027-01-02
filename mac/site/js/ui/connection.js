@@ -912,7 +912,7 @@ export class Connection {
 
   async _renewOnce(run) {
     const { pc, sid, renewKey } = this, { topic, key } = this._meeting, relay = this.via === 'relay';
-    const rdv = new Rendezvous({ brokers: this.brokers, log: this.log }), timers = [];
+    const rdv = new Rendezvous({ brokers: this.brokers, log: this.log }), timers = []; let found = null;
     const within = (p, ms, what) => Promise.race([p, this.failed, new Promise((_, reject) => { timers.push(setTimeout(() => reject(new Error(what)), ms)); })]);
     try {
       await within(rdv.start(RENEW_STEP_MS), RENEW_STEP_MS, 'no network').catch(() => { throw new Error('no network'); });
@@ -945,7 +945,7 @@ export class Connection {
       const families = reachableFamilies(theirs);
       const gathered = new Promise(resolve => {
         timers.push(setTimeout(resolve, RENEW_GATHER_MS));
-        pc.addEventListener('icecandidate', ev => {
+        pc.addEventListener('icecandidate', found = ev => {
           if (!ev.candidate) resolve();
           // (Only one the computer can reach, as in signing in: an iPhone's IPv6 address, which comes first, is none to one with IPv4 only.)
           else if (/ typ (srflx|relay)/.test(ev.candidate.candidate) && familyFits(familyOfCandidate(ev.candidate), families)) timers.push(setTimeout(resolve, GATHER_ENOUGH_GRACE_MS));
@@ -961,6 +961,7 @@ export class Connection {
       return ['no network', 'no offer', 'over'].includes(e.message) ? e.message : 'no path';
     } finally {
       timers.forEach(clearTimeout);
+      if (found) pc.removeEventListener('icecandidate', found); // (the connection lives on: one more was left on it each time)
       this._renewed = null;
       try { rdv.close(); } catch {}
     }

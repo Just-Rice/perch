@@ -107,6 +107,26 @@ function Install-Roost {
     }
     return $true
   }
+  # What a viewer reaches is the host inside Roost (node.exe): the same one for ten seconds means this version starts. (One
+  # that can't is started again and again.)
+  function Test-StartsWell([string]$Folder) {
+    $prefix = $Folder.TrimEnd('\') + '\'
+    $mine = (Get-Process -Id $PID).SessionId
+    $same = 0
+    $last = @()
+    for ($i = 0; $i -lt 90; $i++) {
+      $now = @(Get-Process -Name node -ErrorAction SilentlyContinue | Where-Object { $_.SessionId -eq $mine } | Where-Object {
+        $path = $null
+        try { $path = $_.Path } catch { } # (none to be read of one that runs as administrator)
+        -not $path -or $path.StartsWith($prefix, [StringComparison]::OrdinalIgnoreCase)
+      } | ForEach-Object { $_.Id })
+      if (@($now | Where-Object { $last -contains $_ }).Count -gt 0 -and @(Get-RoostProcesses $Folder).Count -gt 0) { $same++ } else { $same = 0 }
+      if ($same -ge 10) { return $true }
+      $last = $now
+      Start-Sleep -Seconds 1
+    }
+    return $false
+  }
   function Test-RoostTask {
     try {
       return [bool](Get-ScheduledTask -TaskPath $TaskPath -TaskName $TaskName -ErrorAction SilentlyContinue)
@@ -381,7 +401,9 @@ function Install-Roost {
       Remove-Item -LiteralPath $stage -Recurse -Force -ErrorAction SilentlyContinue
       Fail "couldn't put Roost in $dest."
     }
-    Remove-Item -LiteralPath $old -Recurse -Force -ErrorAction SilentlyContinue
+    # An update keeps the old one until the new one is seen to run: nobody may be at this PC.
+    $watch = $Update -and $wasRunning -and -not $half -and -not $NoStart -and (Test-Path -LiteralPath (Join-Path $old 'roost.exe'))
+    if (-not $watch) { Remove-Item -LiteralPath $old -Recurse -Force -ErrorAction SilentlyContinue }
     if (Test-Path -LiteralPath $stage) { Remove-Item -LiteralPath $stage -Recurse -Force -ErrorAction SilentlyContinue }
     $exe = Join-Path $dest 'roost.exe'
 
@@ -401,6 +423,26 @@ function Install-Roost {
       }
     }
 
+    # 7. Start it. --startup starts it quietly in the tray; without it Roost opens its Control Center.
+    if (-not $NoStart) {
+      try { Start-Roost $exe ([bool]$Update) } catch { if (-not $watch) { throw } }
+      if ($watch -and -not (Test-StartsWell $dest)) {
+        foreach ($p in @(Get-RoostProcesses $dest)) {
+          try { Stop-Process -Id $p.Id -Force -ErrorAction Stop } catch { }
+        }
+        Wait-RoostExit $dest 5 | Out-Null
+        Start-Sleep -Seconds 1 # (its host goes with it)
+        $bad = $dest + '.new'
+        if (Test-Path -LiteralPath $bad) { Remove-Item -LiteralPath $bad -Recurse -Force -ErrorAction SilentlyContinue }
+        Rename-Folder $dest $bad
+        Rename-Folder $old $dest # (started again below, as after any update that fails)
+        Remove-Item -LiteralPath $bad -Recurse -Force -ErrorAction SilentlyContinue
+        Fail "Roost $version didn't start, so the one before it is back."
+      }
+      $reopen = $false
+      if ($watch) { Remove-Item -LiteralPath $old -Recurse -Force -ErrorAction SilentlyContinue }
+    }
+
     # Installed with Roost-Setup.exe: keep the version that Settings > Apps shows in step with this one.
     $setupKey = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\Roost_is1'
     try {
@@ -411,12 +453,6 @@ function Install-Roost {
         }
       }
     } catch { }
-
-    # 7. Start it. --startup starts it quietly in the tray; without it Roost opens its Control Center.
-    if (-not $NoStart) {
-      Start-Roost $exe ([bool]$Update)
-      $reopen = $false
-    }
     Say "Roost $version is installed in $dest."
     Write-Result "installed $version"
     if ($NoStart) {

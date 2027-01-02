@@ -299,7 +299,11 @@ public final class InputPlanner {
             if mod == .function && down { f |= EventFlags.secondaryFn }
             return [PlannedEvent(.flagsChanged(k, down: down), flags: f)]
         }
-        let flags = currentFlags | Self.extraFlags(k)
+        var flags = currentFlags | Self.extraFlags(k)
+        // The viewer's Caps Lock: it says "A" with no Shift held, and the Mac, told only of the key, typed "a".
+        if flags & (EventFlags.shift | EventFlags.control | EventFlags.command) == 0, let key = JSONValue.string(msg["k"]), key.count == 1, key != key.lowercased() {
+            flags |= EventFlags.capsLock
+        }
         if down {
             let repeated = heldKeys.contains(k)
             heldKeys.insert(k)

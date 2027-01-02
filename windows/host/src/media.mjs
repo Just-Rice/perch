@@ -669,8 +669,9 @@ export class BitrateController {
   // Nothing in this session, nor the viewer's memory of the last, says where the link runs out.
   get unspent() { return !this.lastDecrease && !this.ceiling; }
 
-  // It has been cut, and knows what for. (A cut on a still screen learns nothing about the link: see _cut.)
-  get spent() { return !!this.lastDecrease && !!this.ceiling; }
+  // It has been cut, and knows what for. (A cut on a still screen learns nothing about the link: see _cut.) Not once that is forgotten, or
+  // climbed past: no scroll was judged by its first pictures for the rest of the session then, on a link slower than it had been.
+  get spent() { return !!this.lastDecrease && this._knowsCeiling(this.now()) && this.target <= this.ceiling; }
 
   // The rate the link last ran out at, while it is remembered (kbit/s), or 0.
   get room() { return this._knowsCeiling(this.now()) ? Math.round(this.ceiling) : 0; }
@@ -2174,7 +2175,7 @@ export class MediaSender {
   // (the same with a page of type, 1 January 2027).
   _untried(t) {
     const q = this.firsts, b = this.bitrate;
-    return !!q && t - q.at > FIRST_MS && !b.ceiling && this.watch.rtts.length >= WATCH_KNOWN
+    return !!q && t - q.at > FIRST_MS && !b.spent && !b.ceilingHinted && this.watch.rtts.length >= WATCH_KNOWN
       && (this.afresh.best < b.target * UNTRIED || t - this.afresh.bestAt > UNTRIED_MS) && (this.sentKbps() ?? 0) < b.target * STILL_OFFERED;
   }
 

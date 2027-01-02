@@ -2519,7 +2519,7 @@ test('a first session on a slow link: its first pictures say how fast it is, wit
 // Reading for a while (small pictures, clean reports), then the screen moves: big pictures over a link of `rate`.
 // `held`: this echo comes so many ms late. `further`: every one does, as the way there has just become longer.
 // `best`: what it carried, `ago` ms before. `small`: so many small pictures (2 kB) between two big ones, as a page of text scrolled has.
-function thenMoves({ rate, cut = false, best = 0, ago = 1000, before = 400, held = {}, further = 0, small = 0 }) {
+function thenMoves({ rate, cut = false, best = 0, ago = 1000, before = 400, held = {}, further = 0, small = 0, limit = 0 }) {
   let t = 1000, free = 0;
   const backs = [], video = fakeSender(1111);
   const m = new MediaSender({ video, quality: 'balanced', now: () => t, echo: n => backs.push({ n, at: Math.max(free, t) + 40 + further + (held[n] ?? 0) }) });
@@ -2528,6 +2528,7 @@ function thenMoves({ rate, cut = false, best = 0, ago = 1000, before = 400, held
   m.sentKbps = () => before;
   t += 8000;
   if (cut) m.bitrate.lastDecrease = t - 5000;
+  if (limit) Object.assign(m.bitrate, { ceiling: limit, ceilingAt: t - 5000 }); // (what it ran out at then)
   Object.assign(m.afresh, { best, bestAt: t - ago });
   let cutAt = 0, first = 0;
   for (let ms = 1; ms <= 800; ms++, t++) {
@@ -2550,6 +2551,9 @@ test('somebody reads, then scrolls: the first pictures of that say how fast a li
     assert.ok(r.cutAt > 0 && r.cutAt < 400 && r.target > rate * 0.7 && r.target < rate * 0.9, JSON.stringify([rate, cut, r]));
   }
   assert.equal(thenMoves({ rate: 50000 }).target, 6000, 'a fast one is left alone');
+  const again = thenMoves({ rate: 1500, cut: true, limit: 400 });
+  assert.ok(again.cutAt > 0 && again.cutAt < 400 && again.target < 1400, `so after a weak moment long climbed past: ${JSON.stringify(again)}`);
+  assert.equal(thenMoves({ rate: 5000, cut: true, limit: 6500 }).first, 0, 'and one held at what it ran out at has been found');
   assert.equal(thenMoves({ rate: 3000, best: 5000 }).cutAt, 0, 'one that has carried it is not asked again');
   const later = thenMoves({ rate: 3000, best: 5000, ago: 6000 }); // (on the way out of the house, reading)
   assert.ok(later.cutAt > 0 && later.cutAt < 400 && later.target < 3000, `but after a quiet spell it is: ${JSON.stringify(later)}`);

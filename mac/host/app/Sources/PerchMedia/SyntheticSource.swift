@@ -20,6 +20,7 @@
 //   * with PERCH_SYNTHETIC_READING=1, eight seconds of STILL and three of BUSY, over and over: somebody who reads and scrolls,
 //     at its worst, as BUSY has nothing in it that was there before;
 //   * with PERCH_SYNTHETIC_READING=text, the same with a page of real type and three flicks that glide out: what scrolling is.
+//   * with PERCH_SYNTHETIC_READING=once, that, and after the first scrolling nothing new at all: a page being read.
 import Foundation
 import CoreVideo
 import CoreText
@@ -32,7 +33,8 @@ public final class SyntheticVideoSource {
     private let alwaysBusy = ProcessInfo.processInfo.environment["PERCH_SYNTHETIC_BUSY"] == "1"
     private let alwaysStill = ProcessInfo.processInfo.environment["PERCH_SYNTHETIC_STILL"] == "1"
     private let reading = ProcessInfo.processInfo.environment["PERCH_SYNTHETIC_READING"] == "1"
-    private let readingText = ProcessInfo.processInfo.environment["PERCH_SYNTHETIC_READING"] == "text"
+    private let readingText = ["text", "once"].contains(ProcessInfo.processInfo.environment["PERCH_SYNTHETIC_READING"])
+    private let readingOnce = ProcessInfo.processInfo.environment["PERCH_SYNTHETIC_READING"] == "once"
     private static let pageHeights = 6
     private lazy var page = Self.typePage(width: width, height: height * Self.pageHeights)
     private var readingSince: Date?
@@ -68,6 +70,7 @@ public final class SyntheticVideoSource {
         if readingText {
             let since = readingSince ?? Date()
             readingSince = since
+            if readingOnce, Date().timeIntervalSince(since) > 11.5 { return nil }
             drawPage(pb, scrolledBy: Self.scrolled(after: Date().timeIntervalSince(since), height: height), index: index)
             return pb
         }

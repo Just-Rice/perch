@@ -300,8 +300,9 @@ public final class InputPlanner {
             return [PlannedEvent(.flagsChanged(k, down: down), flags: f)]
         }
         var flags = currentFlags | Self.extraFlags(k)
-        // The viewer's Caps Lock: it says "A" with no Shift held, and the Mac, told only of the key, typed "a".
-        if flags & (EventFlags.shift | EventFlags.control | EventFlags.command) == 0, let key = JSONValue.string(msg["k"]), key.count == 1, key != key.lowercased() {
+        // The viewer's Caps Lock: it says "A" with no Shift held, and the Mac, told only of the key, typed "a". (Option makes capitals
+        // of its own: ⌥Z is Ω.)
+        if flags & (EventFlags.shift | EventFlags.control | EventFlags.command | EventFlags.option) == 0, let key = JSONValue.string(msg["k"]), key.count == 1, key != key.lowercased() {
             flags |= EventFlags.capsLock
         }
         if down {

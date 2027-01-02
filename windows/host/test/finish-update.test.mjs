@@ -150,6 +150,20 @@ test('automatic updates: off by default, then only when idle, and once per versi
   r.done();
 });
 
+test('a version that keeps being undone is tried every six hours at first, then every three days; a newer one at once', async () => {
+  const r = await rig({ autoUpdate: true });
+  r.latest.release = { version: '0.3.3', url: '', notes: '' };
+  await r.c.checkForUpdates();
+  const tries = async hours => { const n = r.installs.length; for (let i = 0; i < hours * 2; i++) { r.advance(30 * MIN); await r.c.tick(); } return r.installs.length - n; };
+  assert.equal(await tries(13), 3);
+  assert.equal(await tries(65), 0);
+  assert.equal(await tries(12), 1);
+  r.latest.release = { version: '0.3.4', url: '', notes: '' };
+  await r.c.checkForUpdates();
+  assert.equal(await tries(1), 1);
+  r.done();
+});
+
 test('a check that got no answer forgets nothing, and is made again in twenty minutes', async () => {
   const r = await rig();
   r.latest.release = { version: '0.3.3', url: '', notes: '' };

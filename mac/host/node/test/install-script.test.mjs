@@ -91,8 +91,11 @@ async function update(t, faulty = {}, { named = true } = {}) {
   });
   await new Promise(r => server.listen(0, '127.0.0.1', r));
   t.after(() => server.close());
+  // (Never this Mac's own /Applications, whatever the script decides.)
+  const script = join(dir, 'install.sh');
+  writeFileSync(script, readFileSync(SCRIPT, 'utf8').replaceAll('/Applications', join(dir, 'NotHere')));
   const code = await new Promise(resolve => {
-    const p = spawn('/bin/bash', [SCRIPT, '--update', ...(named ? ['--dir', apps] : [])], { stdio: 'ignore', env: { ...process.env, PATH: `${bin}:${process.env.PATH}`, APPS: apps, OTHER: join(dir, 'Other'),
+    const p = spawn('/bin/bash', [script, '--update', ...(named ? ['--dir', apps] : [])], { stdio: 'ignore', env: { ...process.env, PATH: `${bin}:${process.env.PATH}`, APPS: apps, OTHER: join(dir, 'Other'),
       SAID: said, RUNNING: running, PERCH_RELEASES_API: `http://127.0.0.1:${server.address().port}/releases` } });
     p.on('close', (c, sig) => resolve(sig ?? c));
   });
@@ -131,8 +134,10 @@ test('an update that never comes up is undone: the Perch before it is back, and 
   // macOS won't open it at all.
   const refused = await update(t, { open: `if ${v2}; then exit 1; fi` });
   assert.deepEqual(refused, { ...back, said: [back.said[0], 'open 1'] });
+  // Nor the old one the first time.
+  assert.deepEqual(await update(t, { open: `if ${v2}; then echo "open 2" >> "$SAID"; exit 0; fi; if [ ! -e "$SAID.no" ]; then touch "$SAID.no"; exit 1; fi` }), back);
   // One that comes up slowly stays.
-  const slow = await update(t, { pgrep: `case "$*" in *Helpers/node*) echo . >> "$RUNNING.asked"; [ $(wc -l < "$RUNNING.asked") -gt 60 ] || exit 1;; esac` });
+  const slow = await update(t, { pgrep: `case "$*" in *Helpers/node*) echo . >> "$RUNNING.asked"; [ $(wc -l < "$RUNNING.asked") -gt 150 ] || exit 1;; esac` });
   assert.deepEqual(slow, { ...back, code: 0, said: back.said.slice(0, 2), version: '2' });
 });
 

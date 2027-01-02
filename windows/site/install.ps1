@@ -109,17 +109,20 @@ function Install-Roost {
   }
   # What a viewer reaches is the host inside Roost (node.exe): the same one for ten seconds means this version starts. (One
   # that can't is started again and again.)
-  function Test-StartsWell([string]$Folder) {
+  function Get-RoostHosts([string]$Folder) {
     $prefix = $Folder.TrimEnd('\') + '\'
     $mine = (Get-Process -Id $PID).SessionId
+    foreach ($p in @(Get-Process -Name node -ErrorAction SilentlyContinue | Where-Object { $_.SessionId -eq $mine })) {
+      $path = $null
+      try { $path = $p.Path } catch { } # (none to be read of one that runs as administrator)
+      if (-not $path -or $path.StartsWith($prefix, [StringComparison]::OrdinalIgnoreCase)) { $p }
+    }
+  }
+  function Test-StartsWell([string]$Folder) {
     $same = 0
     $last = @()
-    for ($i = 0; $i -lt 90; $i++) {
-      $now = @(Get-Process -Name node -ErrorAction SilentlyContinue | Where-Object { $_.SessionId -eq $mine } | Where-Object {
-        $path = $null
-        try { $path = $_.Path } catch { } # (none to be read of one that runs as administrator)
-        -not $path -or $path.StartsWith($prefix, [StringComparison]::OrdinalIgnoreCase)
-      } | ForEach-Object { $_.Id })
+    for ($i = 0; $i -lt 180; $i++) {
+      $now = @(Get-RoostHosts $Folder | ForEach-Object { $_.Id })
       if (@($now | Where-Object { $last -contains $_ }).Count -gt 0 -and @(Get-RoostProcesses $Folder).Count -gt 0) { $same++ } else { $same = 0 }
       if ($same -ge 10) { return $true }
       $last = $now
@@ -431,7 +434,10 @@ function Install-Roost {
           try { Stop-Process -Id $p.Id -Force -ErrorAction Stop } catch { }
         }
         Wait-RoostExit $dest 5 | Out-Null
-        Start-Sleep -Seconds 1 # (its host goes with it)
+        Start-Sleep -Seconds 1 # (its host goes with it, unless it hangs, and then it would keep the folder)
+        foreach ($p in @(Get-RoostHosts $dest | Where-Object { $_.Path })) {
+          try { Stop-Process -Id $p.Id -Force -ErrorAction Stop } catch { }
+        }
         $bad = $dest + '.new'
         if (Test-Path -LiteralPath $bad) { Remove-Item -LiteralPath $bad -Recurse -Force -ErrorAction SilentlyContinue }
         Rename-Folder $dest $bad
@@ -482,7 +488,12 @@ function Install-Roost {
         }
         $exe = Join-Path $dest 'roost.exe'
         $up = @(Get-RoostProcesses $dest | Where-Object { $_.Name -eq 'roost' }).Count -gt 0
-        if (-not $up -and (Test-Path -LiteralPath $exe)) { Start-Roost $exe $true }
+        if (-not $up -and (Test-Path -LiteralPath $exe)) {
+          Start-Roost $exe $true
+          # (Its task ignores a start while it still counts the last one as running.)
+          Start-Sleep -Seconds 5
+          if (@(Get-RoostProcesses $dest).Count -eq 0) { Start-Roost $exe $true }
+        }
       } catch { }
     }
     if ($haveLock -and $lock) { try { $lock.ReleaseMutex() } catch { } }

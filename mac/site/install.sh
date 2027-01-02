@@ -97,7 +97,8 @@ finish() {
   [ -z "$NEW" ] || rm -rf "$NEW" || true
   if [ "$CLOSED" = 1 ] && [ "$OPEN" = 1 ]; then
     if [ ! -d "$DEST" ] && [ -d "$DEST.old" ]; then mv "$DEST.old" "$DEST" || true; fi
-    open_perch || true
+    # (macOS sometimes refuses for a moment after the last one has quit)
+    for _ in 1 2 3 4 5; do open_perch && break; sleep 2; done
   fi
 }
 # Without this installer's own settings: `open` would pass them on to Perch, and to every update it runs.
@@ -155,7 +156,7 @@ close_perch() { # asked to first, unless $1 is "now"
 # is started again every 30 s.)
 starts_well() {
   local i=0 same=0 pid last=""
-  while [ "$i" -lt 90 ]; do
+  while [ "$i" -lt 180 ]; do
     pid="$(pgrep -a -f '/Perch\.app/Contents/Helpers/node ' | head -n 1 || true)"
     if [ -n "$pid" ] && [ "$pid" = "$last" ] && perch_running; then same=$((same + 1)); else same=0; fi
     [ "$same" -lt 10 ] || return 0

@@ -656,6 +656,8 @@ enum SelfTest {
         let caps = p.plan(["t": "k", "c": "KeyA", "k": "A", "d": true, "m": 0]) + p.plan(["t": "k", "c": "KeyA", "k": "A", "d": false, "m": 0])
         check("input: a capital without Shift carries Caps Lock", caps.map(\.kind) == [.keyDown(0, autorepeat: false), .keyUp(0)] && caps.allSatisfy { $0.flags == EventFlags.capsLock }, "\(caps)")
         let plain = p.plan(["t": "k", "c": "KeyA", "k": "a", "d": true, "m": 0]) + p.plan(["t": "k", "c": "Digit1", "k": "1", "d": true, "m": 0]) + p.plan(["t": "k", "c": "Enter", "k": "Enter", "d": true, "m": 0])
+        let omega = p.plan(["t": "k", "c": "KeyZ", "k": "Ω", "d": true, "m": 4])
+        check("input: Option's own capitals don't", omega.allSatisfy { $0.flags & EventFlags.capsLock == 0 && $0.flags & EventFlags.option != 0 }, "\(omega)")
         check("input: nothing else does", plain.allSatisfy { $0.flags & EventFlags.capsLock == 0 }, "\(plain)")
         _ = p.plan(["t": "rel"])
         check("input: Caps Lock is not tracked as held", e.map(\.kind) == [.flagsChanged(57, down: true)] && !p.isHoldingAnything)

@@ -13,23 +13,25 @@ const PING_LOST_MS = 2000;
 const TIMES = 5;                     // begun again after a new connection, at most
 const ANSWER_MS = 30000;             // for the clipboard, once it has everything
 
+let pings = 0; // (for all of them together: a late answer to one picture's isn't taken for the next one's)
+
 export class ClipUp {
   // send(msg). path(): which connection it is, another number when what was on its way may be lost; null while there is none.
   // over(): the session has ended.
   constructor({ send, path = () => 0, over = () => false, now = () => performance.now() }) {
     Object.assign(this, { send, path, over, now });
     this.pings = new Map();
-    this.n = 0;
-    this.stopped = this.taken = false;
+    this.stopped = this.taken = this.waiting = false;
   }
 
   // Sends the picture, then what `last(id)` makes, until the computer has said it has it (done). False: it didn't get there.
   async run(image, last) {
     const size = Math.min(PART, Math.max(SMALL, Math.ceil(image.length / MOST_PARTS))), n = Math.ceil(image.length / size);
     for (let times = 0; times < TIMES; times++) {
-      while (this.path() === null && !this._ended()) await this._wait(50);
+      while (this.path() === null && !this.taken && !this._ended()) await this._wait(50);
+      if (this.taken) return true;
       if (this._ended()) return false;
-      const path = this.path(), id = Math.random().toString(36).slice(2, 12), same = () => this.path() === path && !this._ended();
+      const path = this.path(), id = Math.random().toString(36).slice(2, 12), same = () => this.path() === path && !this.taken && !this._ended();
       this.out = this.there = this.asked = 0;
       this.room = ROOM;
       this.best = Infinity;
@@ -43,13 +45,13 @@ export class ClipUp {
         this.out += data.length;
         if (this.out - this.asked >= this.room / 2) this._ping();
       }
+      if (this.taken) return true;
       if (this._ended()) return false;
       if (!same()) continue;
       this.send(last(id));
-      this.waiting = true;
+      this.waiting = true; // (from now on: an answer held up on the line until after the next beginning counts too, or it was pasted twice)
       const until = this.now() + ANSWER_MS;
-      while (!this.taken && same() && this.now() < until) await this._wait(50);
-      this.waiting = false;
+      while (same() && this.now() < until) await this._wait(50);
       if (this.taken) return true;
       if (same()) return false;
     }
@@ -79,8 +81,8 @@ export class ClipUp {
     if (at - this.pingAt < PING_EVERY_MS) return;
     this.pingAt = at;
     this.asked = this.out;
-    this.pings.set(--this.n, { at, out: this.out });
-    this.send({ t: 'ping', n: this.n, ts: Math.round(at * 10) / 10 });
+    this.pings.set(--pings, { at, out: this.out });
+    this.send({ t: 'ping', n: pings, ts: Math.round(at * 10) / 10 });
   }
 
   // Everything that may be on its way is: some of it not asked about yet, or the asking was lost.

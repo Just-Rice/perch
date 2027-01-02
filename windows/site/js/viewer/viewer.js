@@ -568,16 +568,16 @@ export class Viewer {
       if (!text) return this.keys.pasteOver();
     }
     if (!text && !file) { this.keys.pasteKey(); return; }
-    this.clipUp?.stop(); // (the newest one counts)
+    const turn = this.pasteTurn = (this.pasteTurn ?? 0) + 1; // (the newest one counts)
+    this.clipUp?.stop();
     this.clipUp = null;
     const msg = { t: 'clip-set', paste: false };
     if (text) msg.text = text;
     if (file) {
       if (file.size > 1024 * 1024) this._clipNote('Sending the picture…', 'paste', 0);
       let b64;
-      try { b64 = await blobToBase64(file); } catch { this._clipNote('Couldn’t read that picture.', 'paste'); return this.keys.pasteOver(); }
-      if (this.gone) return;
-      this.clipUp?.stop();
+      try { b64 = await blobToBase64(file); } catch { if (turn !== this.pasteTurn) return; this._clipNote('Couldn’t read that picture.', 'paste'); return this.keys.pasteOver(); }
+      if (this.gone || turn !== this.pasteTurn) return;
       const up = this.clipUp = new ClipUp({ send: m => this.session.send(m), path: () => (this.session.path ? this.session.path() : 0), over: () => this.gone });
       const got = await up.run(b64, id => {
         this.clipPasting = 'key';

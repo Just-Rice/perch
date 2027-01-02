@@ -1224,8 +1224,8 @@ export class Controller {
       av: !!session.soundWithVideo, patient: session.signedIn,
     });
     // (Its room couldn't be opened, or the relay went away: with a backup set, the next offer looks which one is up. The one that was
-    // down was named for 90 s more.)
-    peer.stateChange.subscribe?.(s => { if (s === 'failed' || (s === 'closed' && session.state === 'ready')) this.workerRelay.pickFailed(); });
+    // down was named for 90 s more. Not when the viewer or this side left the room: 1000.)
+    peer.stateChange.subscribe?.(s => { if (s === 'failed' || (s === 'closed' && session.state === 'ready' && !peer.closed && peer.closeCode !== 1000)) this.workerRelay.pickFailed(); });
     return peer;
   }
 

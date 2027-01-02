@@ -3,6 +3,9 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { ClipUp } from '../../site/js/shared/clipup.js';
 
+globalThis.document ??= { addEventListener() {}, removeEventListener() {}, createElement: () => ({}) };
+const { Viewer } = await import('../../site/js/viewer/viewer.js');
+
 // A line of `rate` kbit/s, 20 ms each way, and the computer at its end. `cutAt`: after so many pieces everything on its way is lost,
 // and 50 ms later there is another connection.
 function line(rate, { cutAt = Infinity, answers = true } = {}) {
@@ -53,4 +56,46 @@ test('an answer to something else doesn\u2019t count, and a newer picture stops 
   assert.equal(await over, false);
   assert.ok(!s.got.some(m => m.t === 'clip-set'));
   assert.equal(s.up.pong(5), false, 'the page\u2019s own pings are left to it');
+});
+
+test('an answer held up until the connection was given up still counts: the picture isn\u2019t pasted a second time', async () => {
+  const sent = [];
+  let path = 0;
+  const up = new ClipUp({ path: () => path, send: m => { sent.push(m); if (m.t === 'ping') setTimeout(() => up.pong(m.n), 5); } });
+  const over = up.run(picture(30_000), id => ({ t: 'clip-set', img: { id } }));
+  while (!sent.some(m => m.t === 'clip-set')) await new Promise(r => setTimeout(r, 5));
+  path = null; // (nothing heard for 3 s)
+  await new Promise(r => setTimeout(r, 120));
+  up.done();   // then it came after all
+  path = 0;
+  assert.equal(await over, true);
+  assert.equal(sent.filter(m => m.t === 'clip-set').length, 1);
+});
+
+test('a late answer to one picture\u2019s question isn\u2019t taken for the next one\u2019s', async () => {
+  const asked = [], make = () => new ClipUp({ send: m => { if (m.t === 'ping') asked.push(m.n); } });
+  const first = make(), second = make();
+  first.run(picture(1000), () => ({}));
+  second.run(picture(1000), () => ({}));
+  second.pong(asked[0]);
+  assert.equal(second.best, Infinity);
+  second.pong(asked[1]);
+  assert.ok(second.best < Infinity);
+  first.stop(); second.stop();
+});
+
+test('two pictures one right after the other: the newer one is pasted, though the older took longer to read', async t => {
+  const own = globalThis.FileReader;
+  t.after(() => { globalThis.FileReader = own; });
+  globalThis.FileReader = class { readAsDataURL(f) { setTimeout(() => { this.result = `data:image/png;base64,${f.b64}`; this.onload?.({ target: this }); this.onloadend?.(); }, f.takes); } };
+  const sent = [], page = { gone: false, keys: { pasteKey() {}, pasteOver() {} }, _clipNote() {}, session: { send: m => {
+    sent.push(m);
+    if (m.t === 'ping') setTimeout(() => page.clipUp?.pong(m.n), 2);
+    if (m.t === 'clip-set') setTimeout(() => page.clipUp?.done(), 2);
+  } } };
+  const paste = (b64, takes) => Viewer.prototype._pasteHere.call(page, '', { size: 1000, type: 'image/png', b64, takes });
+  await Promise.all([paste('OLD0'.repeat(200), 80), new Promise(r => setTimeout(r, 20)).then(() => paste('NEW0'.repeat(200), 5))]);
+  const sets = sent.filter(m => m.t === 'clip-set');
+  assert.equal(sets.length, 1);
+  assert.equal(whole(sent, sets[0].img.id), 'NEW0'.repeat(200));
 });

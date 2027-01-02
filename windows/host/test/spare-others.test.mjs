@@ -36,6 +36,14 @@ test('a relay whose room fails is looked at again before the next offer', async 
   up._state('connected');
   up._down('closed');
   assert.equal(looked, 2, 'gone under a session that goes on');
+  const dropped = await made();
+  dropped._state('connected');
+  dropped.closeCode = 1000; // ('the other side left': the relay itself is well)
+  dropped._down('closed');
+  const own = await made();
+  own._state('connected');
+  await own.close();
+  assert.equal(looked, 2, 'not when somebody left the room');
   session.state = 'ended';
   const left = await made();
   left._state('connected');

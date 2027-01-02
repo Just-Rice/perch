@@ -860,7 +860,7 @@ mod pointer_tests {
             unsafe { let _ = DestroyWindow(win); }
             return println!("0 beside: not tried, the window isn't to be seen ({seen} of 6 changes): {} is over it", String::from_utf16_lossy(&class[..n]));
         }
-        let mut count = |d: &mut Duplication, r: Rect, pic: &mut I420| {
+        let count = |d: &mut Duplication, r: Rect, pic: &mut I420| {
             d.configure(Some(r), 240, 120);
             for _ in 0..6 { let _ = d.next(pic, Duration::from_millis(50)).unwrap(); }
             (0..20).filter(|i| {

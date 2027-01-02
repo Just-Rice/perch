@@ -14,6 +14,9 @@ enum TextFocus {
     /// Roles that always take typing.
     static let textRoles: Set<String> = ["AXTextField", "AXTextArea", "AXComboBox", "AXSearchField"]
 
+    /// Roles that never do, though Chrome gives them a text cursor and a value that can be set (a video's progress bar).
+    static let otherRoles: Set<String> = ["AXSlider", "AXScrollBar", "AXCheckBox", "AXRadioButton", "AXPopUpButton", "AXButton", "AXLink"]
+
     /// Whether the focused element, anywhere on the Mac, takes typing. Nil when Accessibility can't say.
     static func current() -> Answer? {
         guard AXIsProcessTrusted() else { return nil }
@@ -38,8 +41,9 @@ enum TextFocus {
         let subrole = string(el, kAXSubroleAttribute) ?? ""
         let secure = subrole == "AXSecureTextField"
         if textRoles.contains(role) || secure { return Answer(editable: isEnabled(el), secure: secure) }
+        if otherRoles.contains(role) { return Answer(editable: false, secure: false) }
         // Web pages and editors: anything with a text cursor whose value can be changed (a contenteditable area
-        // in a browser, a code editor) takes typing too. Sliders and the like have no text cursor.
+        // in a browser, a code editor) takes typing too. Sliders and the like have no text cursor, except in Chrome.
         var range: CFTypeRef?
         let hasCursor = AXUIElementCopyAttributeValue(el, kAXSelectedTextRangeAttribute as CFString, &range) == .success
         var settable = DarwinBoolean(false)

@@ -22,9 +22,8 @@ pub fn letter_key(c: char) -> Option<Key> {
 }
 
 fn letter_key_in(c: char, layout: HKL) -> Option<Key> {
-    let vk = unsafe { VkKeyScanExW(c as u16, layout) };
-    if vk == -1 || (vk >> 8) != 0 { return None; } // (no such letter, or only with Shift or AltGr)
-    let code = unsafe { MapVirtualKeyExW((vk & 0xFF) as u32, MAPVK_VK_TO_VSC_EX, Some(layout)) };
+    // By the letter's virtual key, which is what shortcuts go by. (VkKeyScanExW says which key types it: on a Turkish one "i" is another.)
+    let code = unsafe { MapVirtualKeyExW(c.to_ascii_uppercase() as u32, MAPVK_VK_TO_VSC_EX, Some(layout)) };
     (1..=0xFF).contains(&code).then_some(Key::Scan { code: code as u16, ext: false })
 }
 
@@ -41,6 +40,10 @@ mod layout_tests {
             assert_eq!((at('a', french), at('q', french), at('w', french), at('z', french), at('c', french)), (0x10, 0x1E, 0x2C, 0x11, 0x2E));
             let german = LoadKeyboardLayoutW(w!("00000407"), KLF_NOTELLSHELL).unwrap();
             assert_eq!((at('z', german), at('y', german)), (0x15, 0x2C));
+            let turkish = LoadKeyboardLayoutW(w!("0000041f"), KLF_NOTELLSHELL).unwrap();
+            assert_eq!((at('i', turkish), at('c', turkish)), (0x17, 0x2E));
+            let russian = LoadKeyboardLayoutW(w!("00000419"), KLF_NOTELLSHELL).unwrap();
+            assert_eq!((at('a', russian), at('c', russian)), (0x1E, 0x2E));
             let us = LoadKeyboardLayoutW(w!("00000409"), KLF_NOTELLSHELL).unwrap();
             assert_eq!((at('a', us), at('z', us)), (0x1E, 0x2C));
         }

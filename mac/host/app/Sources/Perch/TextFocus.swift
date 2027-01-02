@@ -25,7 +25,7 @@ enum TextFocus {
               let v = value, CFGetTypeID(v) == AXUIElementGetTypeID() else {
             // Chrome names nothing until somebody has asked what the app itself is; then it does by the next look, a third of a
             // second later (InputHandler). That makes it work harder from then on, so it isn't asked sooner than needed.
-            if let app = NSWorkspace.shared.frontmostApplication {
+            if let app = NSWorkspace.shared.frontmostApplication, app.processIdentifier != getpid() {
                 let front = AXUIElementCreateApplication(app.processIdentifier)
                 AXUIElementSetMessagingTimeout(front, 0.3)
                 _ = string(front, kAXRoleAttribute)

@@ -491,8 +491,10 @@ function Install-Roost {
         if (-not $up -and (Test-Path -LiteralPath $exe)) {
           Start-Roost $exe $true
           # (Its task ignores a start while it still counts the last one as running.)
-          Start-Sleep -Seconds 5
-          if (@(Get-RoostProcesses $dest).Count -eq 0) { Start-Roost $exe $true }
+          if (Test-RoostTask) {
+            Start-Sleep -Seconds 5
+            if (@(Get-RoostProcesses $dest).Count -eq 0) { Start-Roost $exe $true }
+          }
         }
       } catch { }
     }

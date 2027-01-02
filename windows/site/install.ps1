@@ -435,8 +435,8 @@ function Install-Roost {
         }
         Wait-RoostExit $dest 5 | Out-Null
         Start-Sleep -Seconds 1 # (its host goes with it, unless it hangs, and then it would keep the folder)
-        foreach ($p in @(Get-RoostHosts $dest | Where-Object { $_.Path })) {
-          try { Stop-Process -Id $p.Id -Force -ErrorAction Stop } catch { }
+        foreach ($p in @(Get-RoostHosts $dest)) {
+          try { if ($p.Path) { Stop-Process -Id $p.Id -Force -ErrorAction Stop } } catch { }
         }
         $bad = $dest + '.new'
         if (Test-Path -LiteralPath $bad) { Remove-Item -LiteralPath $bad -Recurse -Force -ErrorAction SilentlyContinue }

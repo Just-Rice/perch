@@ -296,11 +296,13 @@ jobs:
           $before = @(Get-Process -Name roost -ErrorAction SilentlyContinue)
           if (-not $before.Count) { throw 'Roost did not start' }
           $held = [IO.File]::Open((Join-Path $dir 'uninstall.ps1'), 'Open', 'Read', 'None')
-          & powershell -NoProfile -ExecutionPolicy Bypass -File $script -Update -Dir $dir
+          # (What it says, not update-result.txt: the Roost opened again reads that first, and removes it.)
+          $told = Join-Path $env:RUNNER_TEMP 'told.txt'
+          cmd /c "powershell -NoProfile -ExecutionPolicy Bypass -File `"$script`" -Update -Dir `"$dir`" > `"$told`" 2>&1"
           $held.Close()
-          $said = (Get-Content $result -Raw).Trim()
+          $said = (Get-Content $told -Raw).Trim()
           "with a file held open: $said"
-          if ($said -notmatch '^failed') { throw 'the update was meant to fail' }
+          if ($said -notmatch 'install failed') { throw 'the update was meant to fail' }
           Start-Sleep -Seconds 3
           $after = @(Get-Process -Name roost -ErrorAction SilentlyContinue)
           if (-not $after.Count) { throw 'Roost stayed closed' }
@@ -331,9 +333,9 @@ jobs:
           New-Item -Path $no -Force | Out-Null
           try {
             Set-ItemProperty -Path $no -Name Debugger -Value 'C:\not\there.exe'
-            & powershell -NoProfile -ExecutionPolicy Bypass -File $script -Update -Dir $dir
+            cmd /c "powershell -NoProfile -ExecutionPolicy Bypass -File `"$script`" -Update -Dir `"$dir`" > `"$told`" 2>&1"
           } finally { Remove-Item $no -Recurse -Force }
-          $said = (Get-Content $result -Raw).Trim()
+          $said = (Get-Content $told -Raw).Trim()
           "a version that can't start: $said"
           if ($said -notmatch "didn't start") { throw 'the update was meant to be undone' }
           $v = (Get-Content (Join-Path $dir 'VERSION') -Raw).Trim()

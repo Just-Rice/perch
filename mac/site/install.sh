@@ -93,6 +93,7 @@ WAS="" # the Perch that was running, which can be another than $DEST
 # However this ends (a full disk, a stopped script), a Perch that was running is opened again: nobody may be at this Mac, and
 # without it nobody can reach it.
 finish() {
+  trap '' TERM HUP INT # (stopped in here, Perch would stay closed)
   rm -rf "$WORK" || true # (each step on its own: a failing one would end this before Perch is opened)
   [ -z "$NEW" ] || rm -rf "$NEW" || true
   if [ "$CLOSED" = 1 ] && [ "$OPEN" = 1 ]; then

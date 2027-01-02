@@ -814,6 +814,15 @@ test('after a click, the viewer hears whether the Mac now waits for typing', asy
   assert.deepEqual(told(), [false, true]);
   click();
   assert.equal((await v.next(['textfocus'])).editable, true);
+  // A computer that says so with its sign-in: off from the start. And whoever takes over from it and doesn't (a phone): on again.
+  const { end: pc } = await passkey(t, ctx, { codeExtra: { view: { edge: 1280, focus: false } } });
+  assert.equal(pc.t, 'ready');
+  assert.deepEqual(told(), [false, true, false]);
+  const { v: phone } = await passkey(t, ctx);
+  assert.deepEqual(told(), [false, true, false, true]);
+  phone.sendInput({ t: 'b', b: 0, d: true, x: 0.3, y: 0.2, n: 1 });
+  phone.sendInput({ t: 'b', b: 0, d: false, x: 0.3, y: 0.2, n: 1 });
+  assert.equal((await phone.next(['textfocus'])).editable, true);
 });
 
 test('a viewer that draws the pointer itself gets a picture without it, and its shape and place; others get neither', async (t) => {
